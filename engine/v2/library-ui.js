@@ -1,8 +1,7 @@
 import { mountReset } from "./reset-ui.js";
-import { formatKeys } from "./keys.js";
 
-const TAB = Object.freeze({ POSES: "poses", MOVES: "moves" });
-const VIEW = Object.freeze({ POSES: "poses", MOVES: "moves", POSE: "pose", MOVE: "move", IMPORT: "import" });
+const TAB = Object.freeze({ POSES: "poses", HANDS: "hands", MOVES: "moves" });
+const VIEW = Object.freeze({ POSES: "poses", HANDS: "hands", MOVES: "moves", POSE: "pose", HAND: "hand", MOVE: "move", IMPORT: "import" });
 const THUMB_PX = 44;
 const PREVIEW_PX = 132;
 const STATUS_MS = 2600;
@@ -156,7 +155,7 @@ export function mountLibrary(host, options) {
 
   const dialog = el("dialog", "sheet lib pe-lib");
   dialog.id = o.dialogId || "lib";
-  dialog.setAttribute("aria-label", texts.dialogLabel || "Poses y movimientos");
+  dialog.setAttribute("aria-label", texts.dialogLabel || "Poses, gestos y movimientos");
   const libBody = el("div", "lib-body");
   const libHead = el("div", "lib-head");
   const tabs = el("div", "tabs");
@@ -165,11 +164,15 @@ export function mountLibrary(host, options) {
   tabPoses.id = "tab-poses";
   tabPoses.dataset.tab = "poses";
   tabPoses.setAttribute("role", "tab");
+  const tabHands = button("tab", texts.gestures || "Gestos", () => show(VIEW.HANDS));
+  tabHands.id = "tab-hands";
+  tabHands.dataset.tab = "hands";
+  tabHands.setAttribute("role", "tab");
   const tabMoves = button("tab", texts.moves || "Movimientos", () => show(VIEW.MOVES));
   tabMoves.id = "tab-moves";
   tabMoves.dataset.tab = "moves";
   tabMoves.setAttribute("role", "tab");
-  tabs.append(tabPoses, tabMoves);
+  tabs.append(tabPoses, tabHands, tabMoves);
   const libClose = button("close-btn", undefined, () => dialog.close());
   libClose.id = "lib-close";
   libClose.setAttribute("aria-label", texts.close || "Cerrar");
@@ -185,7 +188,7 @@ export function mountLibrary(host, options) {
   const libActions = el("div", "lib-actions");
   const copyBtn = button("btn", texts.copy || "Copiar datos", () => copyLibrary());
   copyBtn.id = "btn-copy";
-  const pasteBtn = button("btn", texts.paste || "Pegar datos", () => { importBack = view === VIEW.MOVES ? VIEW.MOVES : VIEW.POSES; show(VIEW.IMPORT); });
+  const pasteBtn = button("btn", texts.paste || "Pegar datos", () => { importBack = view === VIEW.MOVES ? VIEW.MOVES : view === VIEW.HANDS || view === VIEW.HAND ? VIEW.HANDS : VIEW.POSES; show(VIEW.IMPORT); });
   pasteBtn.id = "btn-paste";
   libActions.append(copyBtn, pasteBtn);
   const resetBtn = button("btn btn-reset", texts.reset || "Vaciar biblioteca", () => {});
@@ -200,11 +203,16 @@ export function mountLibrary(host, options) {
   let importBack = VIEW.POSES;
   const created = [dialog];
 
+  function isHandPose(p) {
+    return !!(p && p.kind === "hand");
+  }
+
   function renderPosesList() {
     const lib = o.getLibrary();
-    if (!lib.poses.length) return [el("p", "empty", texts.emptyPoses)];
-    const list = el("ul", "items");
-    lib.poses.forEach((p) => {
+    const list = lib.poses.filter((p) => !isHandPose(p));
+    if (!list.length) return [el("p", "empty", texts.emptyPoses)];
+    const ul = el("ul", "items");
+    list.forEach((p) => {
       const li = el("li");
       const b = button("item", undefined, () => openPose(p.id));
       const thumb = el("canvas", "thumb");
@@ -214,9 +222,29 @@ export function mountLibrary(host, options) {
       body.append(el("span", "item-name", p.name), el("span", "item-sub", p.description || texts.noDescription));
       b.append(thumb, body, chevron());
       li.append(b);
-      list.append(li);
+      ul.append(li);
     });
-    return [list];
+    return [ul];
+  }
+
+  function renderHandsList() {
+    const lib = o.getLibrary();
+    const list = lib.poses.filter((p) => isHandPose(p));
+    if (!list.length) return [el("p", "empty", texts.emptyHands || "A\u00fan no hay gestos. Toca la pantalla con la mano a la vista para guardar uno.")];
+    const ul = el("ul", "items");
+    list.forEach((p) => {
+      const li = el("li");
+      const b = button("item", undefined, () => openHand(p.id));
+      const thumb = el("canvas", "thumb");
+      thumb.setAttribute("aria-hidden", "true");
+      if (typeof o.drawThumb === "function") o.drawThumb(thumb, p.pts, THUMB_PX);
+      const body = el("span", "item-body");
+      body.append(el("span", "item-name", p.name), el("span", "item-sub", p.description || texts.noDescription));
+      b.append(thumb, body, chevron());
+      li.append(b);
+      ul.append(li);
+    });
+    return [ul];
   }
 
   function renderMovesList() {
@@ -246,21 +274,13 @@ export function mountLibrary(host, options) {
     return out;
   }
 
-  function renderPoseEdit() {
+  function renderPoseEdit(backView) {
     const lib = o.getLibrary();
     const p = poseById(editing);
-    if (!p) return renderPosesList();
+    if (!p) return backView === VIEW.HANDS ? renderHandsList() : renderPosesList();
+    const target = backView === VIEW.HANDS ? VIEW.HANDS : VIEW.POSES;
     const name = input(p.name, o.nameMax || 40);
     const desc = textarea(p.description, o.descriptionMax || 160);
-    const keysInput = input(formatKeys(p.keys), 80);
-    keysInput.setAttribute("autocomplete", "off");
-    keysInput.spellcheck = false;
-    const holdBox = input("", 0);
-    holdBox.type = "checkbox";
-    holdBox.checked = p.hold === true;
-    const holdField = el("label", "field hold-field");
-    holdField.append(holdBox, el("span", "field-label", texts.hold || "Mantener tecla"));
-    if (texts.holdHint) holdField.append(el("span", "field-label field-hint", texts.holdHint));
     const preview = el("canvas", "preview");
     preview.setAttribute("aria-hidden", "true");
     if (typeof o.drawThumb === "function") o.drawThumb(preview, p.pts, PREVIEW_PX);
@@ -277,23 +297,16 @@ export function mountLibrary(host, options) {
         current.poses = current.poses.filter((q) => q.id !== p.id);
         current.movements = current.movements.map((m) => Object.assign({}, m, { sequence: m.sequence.filter((id) => id !== p.id) }));
         commit();
-        show(VIEW.POSES);
+        show(target);
       }),
       button("btn btn-primary", texts.save, () => {
         p.name = name.value.trim().slice(0, o.nameMax || 40) || p.name;
         p.description = desc.value.trim().slice(0, o.descriptionMax || 160);
-        const keys = keysInput.value.split(",").map((v) => v.trim()).filter(Boolean).slice(0, 12).map((v) => v.slice(0, 32));
-        if (keys.length) p.keys = keys;
-        else delete p.keys;
-        if (holdBox.checked) p.hold = true;
-        else delete p.hold;
         commit();
-        show(VIEW.POSES);
+        show(target);
       }),
     );
-    const keysField = field(texts.keys || "Teclas", keysInput);
-    if (texts.keysHint) keysField.append(el("span", "field-label field-hint", texts.keysHint));
-    return [backBar(p.name, VIEW.POSES), top, field(texts.description, desc), keysField, holdField, actions];
+    return [backBar(p.name, target), top, field(texts.description, desc), actions];
   }
 
   function renderMoveEdit() {
@@ -326,7 +339,8 @@ export function mountLibrary(host, options) {
       }));
       const last = draft.sequence[draft.sequence.length - 1];
       pool.replaceChildren(...o.getLibrary().poses.map((p) => {
-        const b = button("chip chip-add", "+ " + p.name, () => { draft.sequence.push(p.id); paint(); });
+        const label = isHandPose(p) ? (texts.gestureSuffix ? " " + texts.gestureSuffix : "") : "";
+        const b = button("chip chip-add", "+ " + p.name + label, () => { draft.sequence.push(p.id); paint(); });
         b.disabled = p.id === last;
         return b;
       }));
@@ -367,16 +381,19 @@ export function mountLibrary(host, options) {
 
   function show(next) {
     view = next;
-    const tab = view === VIEW.MOVES || view === VIEW.MOVE ? TAB.MOVES : view === VIEW.IMPORT ? (importBack === VIEW.MOVES ? TAB.MOVES : TAB.POSES) : TAB.POSES;
+    const tab = view === VIEW.MOVES || view === VIEW.MOVE ? TAB.MOVES : view === VIEW.HANDS || view === VIEW.HAND ? TAB.HANDS : view === VIEW.IMPORT ? (importBack === VIEW.MOVES ? TAB.MOVES : importBack === VIEW.HANDS ? TAB.HANDS : TAB.POSES) : TAB.POSES;
     tabPoses.setAttribute("aria-selected", String(tab === TAB.POSES));
+    tabHands.setAttribute("aria-selected", String(tab === TAB.HANDS));
     tabMoves.setAttribute("aria-selected", String(tab === TAB.MOVES));
-    const listView = view === VIEW.POSES || view === VIEW.MOVES;
+    const listView = view === VIEW.POSES || view === VIEW.HANDS || view === VIEW.MOVES;
     libFoot.hidden = !listView;
     dialog.dataset.view = view;
     let nodes;
     if (view === VIEW.POSES) nodes = renderPosesList();
+    else if (view === VIEW.HANDS) nodes = renderHandsList();
     else if (view === VIEW.MOVES) nodes = renderMovesList();
-    else if (view === VIEW.POSE) nodes = renderPoseEdit();
+    else if (view === VIEW.POSE) nodes = renderPoseEdit(VIEW.POSES);
+    else if (view === VIEW.HAND) nodes = renderPoseEdit(VIEW.HANDS);
     else if (view === VIEW.MOVE) nodes = renderMoveEdit();
     else nodes = renderImport(importBack);
     libMain.replaceChildren(...nodes);
@@ -398,6 +415,11 @@ export function mountLibrary(host, options) {
     show(VIEW.POSE);
   }
 
+  function openHand(id) {
+    editing = id;
+    show(VIEW.HAND);
+  }
+
   function openMove(id) {
     editing = id;
     if (id && typeof o.onSelectMove === "function") o.onSelectMove(id);
@@ -405,7 +427,7 @@ export function mountLibrary(host, options) {
   }
 
   function open(tab) {
-    show(tab === TAB.MOVES ? VIEW.MOVES : VIEW.POSES);
+    show(tab === TAB.MOVES ? VIEW.MOVES : tab === TAB.HANDS ? VIEW.HANDS : VIEW.POSES);
     statusEl.textContent = "";
     if (!dialog.open) dialog.showModal();
   }
@@ -455,7 +477,7 @@ export function mountLibrary(host, options) {
       editing = null;
       if (typeof o.onReset === "function") o.onReset(o.getLibrary());
       commit();
-      show(view === VIEW.MOVE ? VIEW.MOVES : view === VIEW.POSE ? VIEW.POSES : view);
+      show(view === VIEW.MOVE ? VIEW.MOVES : view === VIEW.POSE ? VIEW.POSES : view === VIEW.HAND ? VIEW.HANDS : view);
       setStatus(texts.resetDone);
     },
   });
@@ -469,7 +491,7 @@ export function mountLibrary(host, options) {
     refresh: () => show(view),
     show,
     isOpen: () => dialog.open,
-    elements: { dialog, libMain, libFoot, statusEl, tabPoses, tabMoves, libClose, copyBtn, pasteBtn, resetBtn },
+    elements: { dialog, libMain, libFoot, statusEl, tabPoses, tabHands, tabMoves, libClose, copyBtn, pasteBtn, resetBtn },
     destroy() {
       destroyed = true;
       clearTimeout(statusTimer);

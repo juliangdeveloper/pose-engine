@@ -1,13 +1,14 @@
-import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.12.1";
-import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.12.1";
-import { mountCapture } from "../engine/v2/capture-ui.js?v=0.12.1";
-import { mountLibrary } from "../engine/v2/library-ui.js?v=0.12.1";
-import { mountHands } from "../engine/v2/hands-ui.js?v=0.12.1";
+import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration, poseFeatures, handFeatures } from "../engine/v2/index.js?v=0.13.0";
+import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.13.0";
+import { mountCapture } from "../engine/v2/capture-ui.js?v=0.13.0";
+import { mountLibrary } from "../engine/v2/library-ui.js?v=0.13.0";
+import { mountHands } from "../engine/v2/hands-ui.js?v=0.13.0";
 import {
   APP_ID, APP_VERSION, CAMERA_KEY, LENS_KEY, CALIBRATION_KEY, DETAIL_KEY, DETAIL_ON, DETAIL_OFF, CALIBRATION_MAX, STATS_KEY, STAT, STATS, MAX_DPR, PERCENT, COLOR, TEXT,
   NAME_MAX, DESCRIPTION_MAX,
 } from "./config.js";
-import { loadLibrary, saveLibrary, exportLibrary, parseImport, mergeLibrary, newId, nextName, playable, resetLibrary } from "./library.js";
+import { loadLibrary, saveLibrary, exportLibrary, parseImport, mergeLibrary, newId, nextName, playable, resetLibrary, bodyPoses, handPoses } from "./library.js";
+import { loadHistory, saveHistory, appendEvent, newSession, deleteSessions, currentSession } from "./history.js";
 import { metaUpdate, metaRead, crearEscritor, metaDeclararProyecto } from "./meta.js";
 
 const MIN_VIDEO_INPUTS = 2;
@@ -30,12 +31,13 @@ const stage = $("stage");
 const ui = {
   counter: $("counter"), counterLabel: $("counter-label"), counterValue: $("counter-value"), counterSub: $("counter-sub"),
   poseName: $("pose-name"), posePct: $("pose-pct"), poseBlockBody: $("pose-block-body"), poseBlockHand: $("pose-block-hand"), poseTagBody: $("pose-tag-body"), poseTagHand: $("pose-tag-hand"), poseHand: $("pose-hand"), poseHandPct: $("pose-hand-pct"), meter: $("meter-fill"), meterHand: $("meter-hand-fill"), seq: $("seq"), hint: $("hint"),
-  msg: $("stage-msg"), msgText: $("stage-text"), msgHint: $("stage-hint"), camera: $("btn-camera"), capture: $("btn-capture"),
-  flip: $("btn-flip"), zoom: $("btn-zoom"), zoomLabel: $("zoom-label"), reset: $("btn-reset"), popGrade: $("pop-grade"),
-  posesBtn: $("btn-poses"), movesBtn: $("btn-moves"), posesCount: $("poses-count"), movesCount: $("moves-count"),
+  msg: $("stage-msg"), msgText: $("stage-text"), msgHint: $("stage-hint"), camera: $("btn-camera"), capture: $("btn-capture"), captureHand: $("btn-capture-hand"),
+  flip: $("btn-flip"), zoom: $("btn-zoom"), zoomLabel: $("zoom-label"), reset: $("btn-reset"), popGrade: $("pop-grade"), moveBanner: $("move-banner"), moveBannerText: $("move-banner-text"),
+  posesBtn: $("btn-poses"), handsBtn: $("btn-hands"), movesBtn: $("btn-moves"), posesCount: $("poses-count"), handsCount: $("hands-count"), movesCount: $("moves-count"), historyBtn: $("btn-history"),
   calibrate: $("btn-calibrate"),
   stageHud: $("stage-hud"), stageReps: $("stage-reps-value"), stageRepsLabel: $("stage-reps-label"), stageTrack: $("stage-track-fill"),
   stageAlert: $("stage-alert"), stageFlash: $("stage-flash"), detail: $("btn-detail"),
+  historyDialog: $("history"), historyMain: $("history-main"), historyClose: $("history-close"), newSessionBtn: $("btn-new-session"), deleteSessionsBtn: $("btn-delete-sessions"),
 };
 
 function readKey(key, allowed, fallback) {
@@ -58,6 +60,10 @@ function writeKey(key, value) {
 }
 
 let library = loadLibrary();
+let history = loadHistory();
+if (!currentSession(history)) {
+  newSession(history);
+}
 let detailOn = readKey(DETAIL_KEY, [DETAIL_ON, DETAIL_OFF], DETAIL_OFF) === DETAIL_ON;
 const engine = createPoseEngine({
   video,
@@ -74,6 +80,7 @@ let capturedNote = null;
 let calibrationNote = null;
 let pendingCapture = false;
 let popTimer = 0;
+let moveTimer = 0;
 let flashTimer = 0;
 let modelRaf = 0;
 const prevSteps = {};
@@ -181,10 +188,86 @@ const escritorMeta = crearEscritor(() => {
 function syncEngine() {
   engine.setPoses(library.poses);
   engine.setMovements(library.movements);
-  ui.posesCount.textContent = String(library.poses.length);
+  ui.posesCount.textContent = String(bodyPoses(library.poses).length);
+  ui.handsCount.textContent = String(handPoses(library.poses).length);
   ui.movesCount.textContent = String(library.movements.length);
   if (focusId && !library.movements.some((m) => m.id === focusId)) focusId = null;
   renderHud(lastFrame);
+}
+
+function showMovement(name) {
+  ui.moveBannerText.textContent = name;
+  ui.moveBanner.hidden = false;
+  ui.moveBanner.dataset.fade = "false";
+  ui.msg.hidden = true;
+  ui.popGrade.hidden = true;
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => {
+    ui.moveBanner.dataset.fade = "true";
+    setTimeout(() => {
+      ui.moveBanner.hidden = true;
+      if (!running) ui.msg.hidden = false;
+    }, 350);
+  }, 500);
+}
+
+function renderHistory() {
+  ui.historyMain.textContent = "";
+  if (!history.sessions.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = TEXT.noSessions;
+    ui.historyMain.appendChild(p);
+    return;
+  }
+  const ul = document.createElement("ul");
+  ul.className = "history-list";
+  ul.id = "history-list";
+  history.sessions.slice().reverse().forEach((s) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "history-session";
+    b.dataset.session = s.id;
+    b.setAttribute("aria-selected", s.id === history.currentId ? "true" : "false");
+    const when = new Date(s.startedAt);
+    const stamp = when.toLocaleString("es-CO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const head = document.createElement("span");
+    head.className = "item-name";
+    head.textContent = "Sesión " + stamp + (s.id === history.currentId ? " · actual" : "");
+    b.appendChild(head);
+    const count = document.createElement("span");
+    count.className = "item-sub";
+    count.textContent = String(s.events.length) + (s.events.length === 1 ? " evento" : " eventos");
+    b.appendChild(count);
+    if (s.events.length) {
+      const ev = document.createElement("ul");
+      ev.className = "history-events";
+      s.events.forEach((e) => {
+        const row = document.createElement("li");
+        row.className = "history-event";
+        row.dataset.kind = e.kind;
+        const time = document.createElement("span");
+        time.className = "history-event-time";
+        time.textContent = new Date(e.at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        const name = document.createElement("span");
+        name.className = "history-event-name";
+        const kindLabel = e.kind === "pose" ? "Pose" : e.kind === "gesture" ? "Gesto" : "Movimiento";
+        name.textContent = kindLabel + ": " + e.name;
+        row.append(time, name);
+        ev.appendChild(row);
+      });
+      b.appendChild(ev);
+    }
+    li.appendChild(b);
+    ul.appendChild(li);
+  });
+  ui.historyMain.appendChild(ul);
+}
+
+function openHistory() {
+  renderHistory();
+  if (!ui.historyDialog.open) ui.historyDialog.showModal();
 }
 
 function commit() {
@@ -699,7 +782,8 @@ function stopAll() {
 
 function addCapturedPose(features, kind) {
   const isHand = kind === "hand";
-  const pose = Object.assign({ id: newId("p-"), name: nextName(library.poses, TEXT.posePrefix), description: "", createdAt: new Date().toISOString() }, features);
+  const list = isHand ? handPoses(library.poses) : bodyPoses(library.poses);
+  const pose = Object.assign({ id: newId("p-"), name: nextName(list, isHand ? TEXT.handPrefix : TEXT.posePrefix), description: "", createdAt: new Date().toISOString() }, features);
   if (isHand) {
     pose.kind = "hand";
     pose.alt = true;
@@ -746,7 +830,11 @@ engine.on("calibration", (c) => {
 });
 
 engine.on("pose", (p) => {
-  if (p.type === POSE_EVENT.ENTER) restart(ui.poseName, "flash");
+  if (p.type === POSE_EVENT.ENTER) {
+    restart(ui.poseName, "flash");
+    const pose = poseById(p.id);
+    appendEvent(history, pose && pose.kind === "hand" ? "gesture" : "pose", p.id, p.name || poseName(p.id));
+  }
 });
 
 engine.on("hands-state", (s) => {
@@ -759,6 +847,8 @@ engine.on("rep", (r) => {
   restart(ui.counter, "bump");
   popGrade(r.grade);
   flashStage("ok");
+  showMovement(r.name);
+  appendEvent(history, "movement", r.movement, r.name);
   if (source === SOURCE.CAMERA) {
     stats[STAT.REPS_TOTAL] += 1;
     escritorMeta.pedir();
@@ -811,6 +901,18 @@ ui.capture.addEventListener("click", async () => {
   }
   engine.startCapture();
   renderCaptureUI({ state: CAPTURE_STATE.WAITING, needsRelease: false, holdProgress: 0, seconds: 0 });
+});
+
+ui.captureHand.addEventListener("click", async () => {
+  if (engine.capturing()) {
+    engine.cancelCapture();
+    return;
+  }
+  capturedNote = null;
+  if (!running && !(await startCamera())) return;
+  if (engine.calibrating()) engine.cancelCalibration();
+  engine.startHandCapture();
+  renderCaptureUI({ state: CAPTURE_STATE.WAITING, kind: "hand", needsRelease: false, holdProgress: 0, seconds: 0 });
 });
 
 ui.zoom.addEventListener("click", async () => {
@@ -876,7 +978,50 @@ ui.reset.addEventListener("click", () => {
 });
 
 ui.posesBtn.addEventListener("click", () => libraryUI.open("poses"));
+ui.handsBtn.addEventListener("click", () => libraryUI.open("hands"));
 ui.movesBtn.addEventListener("click", () => libraryUI.open("moves"));
+ui.historyBtn.addEventListener("click", () => openHistory());
+ui.historyClose.addEventListener("click", () => { if (ui.historyDialog.open) ui.historyDialog.close(); });
+ui.historyDialog.addEventListener("click", (e) => { if (e.target === ui.historyDialog) ui.historyDialog.close(); });
+ui.newSessionBtn.addEventListener("click", () => {
+  newSession(history);
+  renderHistory();
+});
+ui.deleteSessionsBtn.addEventListener("click", () => {
+  if (ui.deleteSessionsBtn.dataset.confirm === "true") {
+    deleteSessions(history);
+    ui.deleteSessionsBtn.dataset.confirm = "";
+    ui.deleteSessionsBtn.textContent = TEXT.deleteSessions;
+    renderHistory();
+    return;
+  }
+  ui.deleteSessionsBtn.dataset.confirm = "true";
+  ui.deleteSessionsBtn.textContent = TEXT.confirmDeleteSessions;
+  setTimeout(() => {
+    ui.deleteSessionsBtn.dataset.confirm = "";
+    ui.deleteSessionsBtn.textContent = TEXT.deleteSessions;
+  }, 3000);
+});
+
+window.PoseEngine = {
+  version: APP_VERSION,
+  engine,
+  library: () => JSON.parse(JSON.stringify(library)),
+  setLibrary: (lib) => {
+    try {
+      library = { poses: Array.isArray(lib.poses) ? lib.poses : [], movements: Array.isArray(lib.movements) ? lib.movements : [] };
+      saveLibrary(library);
+      syncEngine();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  },
+  history: () => JSON.parse(JSON.stringify(history)),
+  features: (landmarks, world) => poseFeatures(landmarks, world || null, {}),
+  handFeatures: (landmarks, world) => handFeatures(landmarks, world || null, {}),
+  feed: (result, t, w, h) => engine.feed(result, t, w, h),
+};
 
 $("btn-info").addEventListener("click", () => { const d = $("info"); d.showModal(); d.scrollTop = 0; const b = d.querySelector(".sheet-body"); if (b) b.scrollTop = 0; });
 $("info").addEventListener("click", (e) => { if (e.target === $("info")) $("info").close(); });

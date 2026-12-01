@@ -1,4 +1,4 @@
-import { SEGMENT_NAMES, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, FEATURES_VERSION, normalizeSequence, upgradeFeatures, parseKeys } from "../engine/v2/index.js?v=0.12.1";
+import { SEGMENT_NAMES, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, FEATURES_VERSION, normalizeSequence, upgradeFeatures } from "../engine/v2/index.js?v=0.13.0";
 import { LIBRARY_KEY, EXPORT_FORMAT, APP_ID, NAME_MAX, DESCRIPTION_MAX, SEEDED_KEY } from "./config.js";
 import { DEFAULTS_SEED_KEY, DEFAULTS_SEED, DEFAULT_POSES, DEFAULT_MOVEMENTS } from "./defaults.js";
 
@@ -44,10 +44,19 @@ function cleanPose(raw) {
   };
   if (isHand) out.kind = "hand";
   if (p.alt === true) out.alt = true;
-  const keys = parseKeys(p.keys);
-  if (keys.length) out.keys = keys;
-  if (p.hold === true) out.hold = true;
   return out;
+}
+
+export function isHandPose(pose) {
+  return !!(pose && pose.kind === "hand");
+}
+
+export function bodyPoses(list) {
+  return (Array.isArray(list) ? list : []).filter((p) => !isHandPose(p));
+}
+
+export function handPoses(list) {
+  return (Array.isArray(list) ? list : []).filter((p) => isHandPose(p));
 }
 
 function cleanMove(m, known) {
@@ -120,7 +129,9 @@ function applyDefaults(lib) {
 
 export function loadLibrary() {
   try {
-    return applyDefaults(clean(JSON.parse(localStorage.getItem(LIBRARY_KEY))));
+    const lib = clean(JSON.parse(localStorage.getItem(LIBRARY_KEY)));
+    saveLibrary(lib);
+    return applyDefaults(lib);
   } catch (e) {
     return applyDefaults({ poses: [], movements: [] });
   }

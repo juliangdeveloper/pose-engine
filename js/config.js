@@ -1,9 +1,10 @@
 export const APP_ID = "pose-engine";
-export const APP_VERSION = "0.12.1";
+export const APP_VERSION = "0.13.0";
 export const STATS_KEY = "pose-engine.stats";
 export const CAMERA_KEY = "pose-engine.camera";
 export const LENS_KEY = "pose-engine.lens";
 export const LIBRARY_KEY = "pose-engine.library";
+export const HISTORY_KEY = "pose-engine.history";
 export const CALIBRATION_KEY = "pose-engine.calibration";
 export const DETAIL_KEY = "pose-engine.detail";
 export const DETAIL_ON = "1";
@@ -143,11 +144,22 @@ export const TEXT = Object.freeze({
   captured: "guardada",
   captureFailed: "No se vio el cuerpo. Vuelve a hacer la pose T.",
   posePrefix: "Pose",
+  handPrefix: "Gesto",
   movePrefix: "Movimiento",
   poses: "Poses",
   moves: "Movimientos",
+  gestures: "Gestos",
+  gestureSuffix: "gesto",
+  captureHand: "Gesto",
+  history: "Historial",
+  newSession: "Nueva sesión",
+  deleteSessions: "Borrar sesiones",
+  confirmDeleteSessions: "¿Borrar todas las sesiones?",
+  sessionsCleared: "Sesiones borradas",
+  noSessions: "Aún no hay sesiones registradas.",
   emptyPoses: "Aún no hay poses. Pulsa Capturar, haz la pose T y, tras la cuenta de 3, quédate en la pose que quieres guardar.",
-  emptyMoves: "Un movimiento es una secuencia de poses. Por ejemplo, una flexión es Arriba y luego Abajo.",
+  emptyHands: "Aún no hay gestos. Pulsa Gestos para tocar la pantalla con la mano a la vista, sin pose T ni calibración.",
+  emptyMoves: "Un movimiento es una secuencia de poses y gestos. Por ejemplo, arriba y luego abajo.",
   needPoses: "Necesitas al menos dos poses capturadas.",
   newMove: "Nuevo movimiento",
   copy: "Copiar datos",
@@ -167,13 +179,9 @@ export const TEXT = Object.freeze({
   importAction: "Importar",
   name: "Nombre",
   description: "Descripción",
-  keys: "Teclas",
-  keysHint: "Letras separadas por coma, por ejemplo j, k. Salen al entrar a la pose.",
-  hold: "Mantener tecla",
-  holdHint: "La tecla se repite mientras la pose sigue activa.",
   sequence: "Secuencia",
-  sequenceHint: "Toca una pose para agregarla al final.",
-  sequenceEmpty: "Agrega al menos dos poses.",
+  sequenceHint: "Toca una pose o un gesto para agregarlo al final.",
+  sequenceEmpty: "Agrega al menos dos pasos.",
   save: "Guardar",
   remove: "Eliminar",
   confirmRemove: "¿Eliminar?",
