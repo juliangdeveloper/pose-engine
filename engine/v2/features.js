@@ -92,7 +92,6 @@ const HAND_MIDDLE_MCP = 9;
 const HAND_PINKY_MCP = 17;
 export const LIMB_SEGMENTS = Object.freeze(LIMBS.map(([name, a, b]) => Object.freeze([name, LANDMARK[a], LANDMARK[b]])));
 export const DEPTH_GAIN_MAX = 2.5;
-const GRAVITY_DOWN = Object.freeze({ x: 0, y: 1, z: 0 });
 const LEFT_OUT = Object.freeze([-1, 0, 0]);
 const RIGHT_OUT = Object.freeze([1, 0, 0]);
 const RAD_TO_DEG = 180 / Math.PI;
@@ -261,8 +260,11 @@ export function poseFeatures(landmarks, world, options) {
     seg[name] = local(frame, d);
     visOut[name] = Math.min(vis(landmarks[LANDMARK[a]]), vis(landmarks[LANDMARK[b]]));
   });
-  seg[SEGMENT.GRAVITY] = local(frame, (cal && vec(cal.down)) || GRAVITY_DOWN);
-  visOut[SEGMENT.GRAVITY] = Math.min.apply(null, TORSO.map((n) => vis(landmarks[LANDMARK[n]])));
+  const down = vec(options && options.gravity);
+  if (down) {
+    seg[SEGMENT.GRAVITY] = local(frame, down);
+    visOut[SEGMENT.GRAVITY] = Math.min.apply(null, TORSO.map((n) => vis(landmarks[LANDMARK[n]])));
+  }
   return { v: FEATURES_VERSION, seg, vis: visOut, pts: preview(landmarks, !!(options && options.mirrored)) };
 }
 
@@ -379,9 +381,11 @@ function compareTerms(current, target, tol) {
   if (!current || !target || !target.seg) return null;
   let sum = 0, weight = 0, shared = 0, wanted = 0;
   SEGMENT_NAMES.forEach((name) => {
+    const currentOk = usableSegment(current, name, tol.minVisibility);
+    if (name === SEGMENT.GRAVITY && (!currentOk || !usableSegment(target, name, tol.minVisibility))) return;
     if (!usableSegment(target, name, tol.minVisibility)) return;
     wanted++;
-    if (!usableSegment(current, name, tol.minVisibility)) return;
+    if (!currentOk) return;
     const a = current.seg[name];
     const b = target.seg[name];
     const c = Math.min(1, Math.max(-1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / ((Math.hypot(a[0], a[1], a[2]) * Math.hypot(b[0], b[1], b[2])) || 1)));

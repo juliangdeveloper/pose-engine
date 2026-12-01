@@ -1,8 +1,10 @@
-import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.12.1";
-import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.12.1";
-import { mountCapture } from "../engine/v2/capture-ui.js?v=0.12.1";
-import { mountLibrary } from "../engine/v2/library-ui.js?v=0.12.1";
-import { mountHands } from "../engine/v2/hands-ui.js?v=0.12.1";
+import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.13.0";
+import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.13.0";
+import { mountCapture } from "../engine/v2/capture-ui.js?v=0.13.0";
+import { mountLibrary } from "../engine/v2/library-ui.js?v=0.13.0";
+import { mountHands } from "../engine/v2/hands-ui.js?v=0.13.0";
+import { mountSessions } from "./sessions-ui.js";
+import { loadSessions, saveSessions, startSession, sessionEntry, sessionDurationMs, formatClock, formatDateTime, formatDuration } from "./sessions.js";
 import {
   APP_ID, APP_VERSION, CAMERA_KEY, LENS_KEY, CALIBRATION_KEY, DETAIL_KEY, DETAIL_ON, DETAIL_OFF, CALIBRATION_MAX, STATS_KEY, STAT, STATS, MAX_DPR, PERCENT, COLOR, TEXT,
   NAME_MAX, DESCRIPTION_MAX,
@@ -31,8 +33,8 @@ const ui = {
   counter: $("counter"), counterLabel: $("counter-label"), counterValue: $("counter-value"), counterSub: $("counter-sub"),
   poseName: $("pose-name"), posePct: $("pose-pct"), poseBlockBody: $("pose-block-body"), poseBlockHand: $("pose-block-hand"), poseTagBody: $("pose-tag-body"), poseTagHand: $("pose-tag-hand"), poseHand: $("pose-hand"), poseHandPct: $("pose-hand-pct"), meter: $("meter-fill"), meterHand: $("meter-hand-fill"), seq: $("seq"), hint: $("hint"),
   msg: $("stage-msg"), msgText: $("stage-text"), msgHint: $("stage-hint"), camera: $("btn-camera"), capture: $("btn-capture"),
-  flip: $("btn-flip"), zoom: $("btn-zoom"), zoomLabel: $("zoom-label"), reset: $("btn-reset"), popGrade: $("pop-grade"),
-  posesBtn: $("btn-poses"), movesBtn: $("btn-moves"), posesCount: $("poses-count"), movesCount: $("moves-count"),
+  flip: $("btn-flip"), zoom: $("btn-zoom"), zoomLabel: $("zoom-label"), reset: $("btn-reset"), moveAlert: $("move-alert"), moveAlertName: $("move-alert-name"), moveAlertGrade: $("move-alert-grade"),
+  posesBtn: $("btn-poses"), gesturesBtn: $("btn-gestures"), movesBtn: $("btn-moves"), sessionsBtn: $("btn-sessions"), posesCount: $("poses-count"), gesturesCount: $("gestures-count"), movesCount: $("moves-count"), sessionsCount: $("sessions-count"), sessionRecord: $("btn-record"),
   calibrate: $("btn-calibrate"),
   stageHud: $("stage-hud"), stageReps: $("stage-reps-value"), stageRepsLabel: $("stage-reps-label"), stageTrack: $("stage-track-fill"),
   stageAlert: $("stage-alert"), stageFlash: $("stage-flash"), detail: $("btn-detail"),
@@ -73,7 +75,7 @@ let focusId = null;
 let capturedNote = null;
 let calibrationNote = null;
 let pendingCapture = false;
-let popTimer = 0;
+let moveAlertTimer = 0;
 let flashTimer = 0;
 let modelRaf = 0;
 const prevSteps = {};
@@ -161,6 +163,71 @@ const libraryUI = mountLibrary(document.body, {
   texts: TEXT,
 });
 
+let sessions = loadSessions();
+let recording = false;
+let activeSession = null;
+
+function persistSessions() {
+  saveSessions(sessions);
+  ui.sessionsCount.textContent = String(sessions.length);
+}
+
+function renderSessionRecord() {
+  ui.sessionRecord.textContent = recording ? TEXT.stopSession : TEXT.startSession;
+  ui.sessionRecord.classList.toggle("on", recording);
+  ui.sessionRecord.setAttribute("aria-pressed", String(recording));
+  ui.sessionsBtn.classList.toggle("recording", recording);
+}
+
+function startRecording() {
+  if (recording) return;
+  activeSession = startSession();
+  sessions.unshift(activeSession);
+  recording = true;
+  persistSessions();
+  renderSessionRecord();
+}
+
+function stopRecording() {
+  if (!recording) return;
+  activeSession.endedAt = new Date().toISOString();
+  activeSession = null;
+  recording = false;
+  persistSessions();
+  renderSessionRecord();
+}
+
+function toggleRecording() {
+  if (recording) stopRecording();
+  else startRecording();
+}
+
+function recordEntry(type, name, grade, proximity) {
+  if (!recording || !activeSession) return;
+  activeSession.entries.push(sessionEntry(type, name, grade, proximity));
+  persistSessions();
+}
+
+const sessionsUI = mountSessions(document.body, {
+  texts: TEXT,
+  getSessions: () => sessions,
+  isRecording: () => recording,
+  onToggleRecord: toggleRecording,
+  onRename: (id, name) => {
+    const s = sessions.find((q) => q.id === id);
+    if (s) { s.name = name; persistSessions(); }
+  },
+  onRemove: (id) => {
+    if (activeSession && activeSession.id === id) stopRecording();
+    sessions = sessions.filter((q) => q.id !== id);
+    persistSessions();
+  },
+  formatClock,
+  formatDateTime,
+  formatDuration,
+  sessionDurationMs,
+});
+
 function loadStats() {
   const empty = { [STAT.REPS_TOTAL]: 0, [STAT.CAPTURES_TOTAL]: 0 };
   try {
@@ -181,7 +248,8 @@ const escritorMeta = crearEscritor(() => {
 function syncEngine() {
   engine.setPoses(library.poses);
   engine.setMovements(library.movements);
-  ui.posesCount.textContent = String(library.poses.length);
+  ui.posesCount.textContent = String(library.poses.filter((p) => p.kind !== "hand").length);
+  ui.gesturesCount.textContent = String(library.poses.filter((p) => p.kind === "hand").length);
   ui.movesCount.textContent = String(library.movements.length);
   if (focusId && !library.movements.some((m) => m.id === focusId)) focusId = null;
   renderHud(lastFrame);
@@ -198,13 +266,16 @@ function restart(el, cls) {
   el.classList.add(cls);
 }
 
-function popGrade(g) {
-  ui.popGrade.textContent = g.label;
-  ui.popGrade.dataset.level = g.level;
-  ui.popGrade.hidden = false;
-  restart(ui.popGrade, "show");
-  clearTimeout(popTimer);
-  popTimer = setTimeout(() => { ui.popGrade.hidden = true; }, 1100);
+const MOVE_ALERT_MS = 800;
+
+function showMoveAlert(name, grade) {
+  ui.moveAlertName.textContent = name || "";
+  ui.moveAlertGrade.textContent = grade ? grade.label : "";
+  ui.moveAlertGrade.dataset.level = grade ? grade.level : "";
+  ui.moveAlert.hidden = false;
+  restart(ui.moveAlert, "show");
+  clearTimeout(moveAlertTimer);
+  moveAlertTimer = setTimeout(() => { ui.moveAlert.hidden = true; }, MOVE_ALERT_MS);
 }
 
 function showMessage(text, hint) {
@@ -699,7 +770,7 @@ function stopAll() {
 
 function addCapturedPose(features, kind) {
   const isHand = kind === "hand";
-  const pose = Object.assign({ id: newId("p-"), name: nextName(library.poses, TEXT.posePrefix), description: "", createdAt: new Date().toISOString() }, features);
+  const pose = Object.assign({ id: newId("p-"), name: nextName(library.poses, isHand ? TEXT.handPrefix : TEXT.posePrefix), description: "", createdAt: new Date().toISOString() }, features);
   if (isHand) {
     pose.kind = "hand";
     pose.alt = true;
@@ -746,7 +817,11 @@ engine.on("calibration", (c) => {
 });
 
 engine.on("pose", (p) => {
-  if (p.type === POSE_EVENT.ENTER) restart(ui.poseName, "flash");
+  if (p.type === POSE_EVENT.ENTER) {
+    restart(ui.poseName, "flash");
+    const pose = poseById(p.id);
+    recordEntry(pose && pose.kind === "hand" ? "gesto" : "pose", p.name, p.grade ? p.grade.label : "", p.proximity);
+  }
 });
 
 engine.on("hands-state", (s) => {
@@ -757,8 +832,9 @@ engine.on("rep", (r) => {
   lastRep = r;
   focusId = r.movement;
   restart(ui.counter, "bump");
-  popGrade(r.grade);
+  showMoveAlert(r.name, r.grade);
   flashStage("ok");
+  recordEntry("movimiento", r.name, r.grade ? r.grade.label : "", r.proximity);
   if (source === SOURCE.CAMERA) {
     stats[STAT.REPS_TOTAL] += 1;
     escritorMeta.pedir();
@@ -774,7 +850,10 @@ engine.on("error", (e) => {
 
 ui.camera.addEventListener("click", () => {
   if (running && source === SOURCE.CAMERA) stopAll();
-  else startCamera();
+  else {
+    engine.requestGravity();
+    startCamera();
+  }
 });
 
 async function touchHandCapture() {
@@ -876,7 +955,10 @@ ui.reset.addEventListener("click", () => {
 });
 
 ui.posesBtn.addEventListener("click", () => libraryUI.open("poses"));
+ui.gesturesBtn.addEventListener("click", () => libraryUI.open("gestures"));
 ui.movesBtn.addEventListener("click", () => libraryUI.open("moves"));
+ui.sessionsBtn.addEventListener("click", () => sessionsUI.open());
+ui.sessionRecord.addEventListener("click", () => toggleRecording());
 
 $("btn-info").addEventListener("click", () => { const d = $("info"); d.showModal(); d.scrollTop = 0; const b = d.querySelector(".sheet-body"); if (b) b.scrollTop = 0; });
 $("info").addEventListener("click", (e) => { if (e.target === $("info")) $("info").close(); });
@@ -892,6 +974,8 @@ $("bar-version").textContent = "v" + APP_VERSION;
 $("info-version").textContent = "v" + APP_VERSION;
 syncEngine();
 renderDetailButton();
+renderSessionRecord();
+ui.sessionsCount.textContent = String(sessions.length);
 renderHands({ state: "off" });
 renderCaptureUI(null);
 resizeCanvas();
@@ -907,3 +991,5 @@ metaDeclararProyecto(APP_ID, APP_VERSION);
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js?v=" + APP_VERSION).catch(() => {}));
 }
+
+window.poseEngine = engine;

@@ -12,10 +12,10 @@ import { createMotionTracker } from "./motion.js";
 import { createHandLandmarker, createDistanceGate, bodyScale, wristCrop, remapHandLandmarks, HAND_MODEL, HAND_STATE, HAND_DEFAULTS } from "./hands.js";
 import { openCamera, closeCamera, retuneLens, readCameraState, emptyCameraState, FACING, LENS, CAMERA_ERROR, CameraError, CAMERA_RELEASE_MS } from "./camera.js";
 import { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngles, angleWithin, drawAngleArcs, segmentForConnection, segmentSpeeds, speedStyle, velocityStyles, drawVelocitySkeleton, drawHandSkeleton, depthIndicators, drawDepthIndicators, coincidenceFromMapped, coincidenceFromBad, drawMatchJoints, drawMatchPercent, buildDetail } from "./overlay.js";
-import { createKeyDispatcher, parseKeys, formatKeys, parseCombo, KEY_DEFAULTS, KEY_ACTIONS } from "./keys.js";
 import { createBackgroundRemover, createSegmenter, maskToUint8, maskStats, silhouetteColliders, drawSilhouette, BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL } from "./background.js";
+import { createGravitySensor, gravityFromAcceleration } from "./gravity.js";
 
-export const ENGINE_VERSION = "0.12.1";
+export const ENGINE_VERSION = "0.13.0";
 export const SOURCE = Object.freeze({ CAMERA: "camera", VIDEO: "video" });
 export const STATUS = Object.freeze({ LOADING_MODEL: "loading-model", OPENING_CAMERA: "opening-camera", RUNNING: "running", STOPPED: "stopped" });
 export const ENGINE_ERROR = Object.freeze(Object.assign({ MODEL_FAILED: "model-failed", DETECT_FAILED: "detect-failed", NO_VIDEO: "no-video" }, CAMERA_ERROR));
@@ -32,7 +32,7 @@ export { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFe
 export { createCalibrationFlow, computeCalibration, validCalibration, missingParts };
 export { createPoseMatcher, createMovementTracker, createCaptureFlow, createMediaPipeDetector, createOneEuroFilter, createLandmarkSmoother, createVisibilityHold, createDepthEstimator, createMotionTracker };
 export { HAND_MODEL, HAND_STATE, HAND_DEFAULTS, bodyScale, wristCrop, remapHandLandmarks, createHandLandmarker, createDistanceGate };
-export { KEY_DEFAULTS, KEY_ACTIONS, parseKeys, formatKeys, parseCombo, createKeyDispatcher };
+export { createGravitySensor, gravityFromAcceleration };
 export { BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL, createSegmenter, createBackgroundRemover, maskToUint8, maskStats, silhouetteColliders, drawSilhouette };
 export { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngles, angleWithin, drawAngleArcs, segmentForConnection, segmentSpeeds, speedStyle, velocityStyles, drawVelocitySkeleton, drawHandSkeleton, depthIndicators, drawDepthIndicators, coincidenceFromMapped, coincidenceFromBad, drawMatchJoints, drawMatchPercent, buildDetail };
 
@@ -93,10 +93,9 @@ export function createPoseEngine(options) {
   let handFeaturesCache = null;
   let handLandmarksCache = null;
   let pendingTouch = false;
-  let keySeq = 0;
   let bgInitPromise = null;
   let lastSilhouette = null;
-  const keyDispatcher = createKeyDispatcher(Object.assign({}, o.keys, { onKey: (entry) => { keySeq += 1; emit("key", Object.assign({}, entry, { seq: keySeq })); } }));
+  const gravitySensor = o.gravitySensor || createGravitySensor();
   const background = o.background ? createBackgroundRemover(o.background) : createBackgroundRemover({ mode: BG_MODE.SEGMENTATION, enabled: true, preprocess: "off" });
 
   function cameraOptions(extra) {
@@ -246,11 +245,8 @@ export function createPoseEngine(options) {
     return s.state + ":" + Math.round(s.progress * 20) + ":" + s.missing.join(",");
   }
 
-  function poseById(id) {
-    return poses.find((p) => p.id === id) || null;
-  }
-
   function process(result, t, width, height, src) {
+    const t0 = performance.now();
     if (lastT !== null) {
       const dt = t - lastT;
       if (dt > 0) fps = fps ? fps + FPS_SMOOTHING * (MS_PER_S / dt - fps) : MS_PER_S / dt;
@@ -270,7 +266,7 @@ export function createPoseEngine(options) {
     }
     const mirrored = mirroredNow();
     if (world && landmarks) world = depth.apply(landmarks, world, calibration, width && height ? width / height : 1);
-    const features = landmarks ? poseFeatures(landmarks, world, { mirrored, calibration }) : null;
+    const features = landmarks ? poseFeatures(landmarks, world, { mirrored, calibration, gravity: gravitySensor.down() }) : null;
     const body = world ? bodyFrame(world, calibration && calibration.chirality) : null;
     const motion = motionTracker.update(world, body, t);
     const cal = calibrator.update(features, landmarks, world, t);
@@ -281,6 +277,10 @@ export function createPoseEngine(options) {
       emit("calibration", Object.assign({}, cal.snapshot, { result: cal.result ? cal.result.type : null, calibration: cal.result ? cal.result.calibration : null }));
     }
     const hands = stepHands(src, t, landmarks, width, height);
+    if (result && result.handLandmarks) {
+      handLandmarksCache = result.handLandmarks;
+      handFeaturesCache = handFeatures(result.handLandmarks, result.handWorldLandmarks || null, { mirrored: mirroredNow() });
+    }
     if (lastSilhouette) lastSilhouette.mirrored = mirrored;
     const capKind = capture.kind();
     let touched = pendingTouch;
@@ -299,20 +299,16 @@ export function createPoseEngine(options) {
     const best = handMatch.best && bodyMatch.best ? (handMatch.best.proximity >= bodyMatch.best.proximity ? handMatch.best : bodyMatch.best) : (handMatch.best || bodyMatch.best);
     const active = handMatch.active && bodyMatch.active ? handMatch.active : (handMatch.active || bodyMatch.active);
     [bodyMatch, handMatch].forEach((m) => {
-      if (m.left) {
-        emit("pose", Object.assign({ type: POSE_EVENT.LEAVE }, m.left));
-        keyDispatcher.leave(m.left.id);
-      }
+      if (m.left) emit("pose", Object.assign({ type: POSE_EVENT.LEAVE }, m.left));
       if (m.entered) {
         emit("pose", Object.assign({ type: POSE_EVENT.ENTER }, m.entered));
-        const pose = poseById(m.entered.id);
-        if (pose && parseKeys(pose.keys).length) keyDispatcher.enter(pose.id, pose.keys, pose.hold === true);
         if (!capture.active() && !calibrator.active()) tracker.enter(m.entered.id, m.entered.proximity, t).reps.forEach((r) => emit("rep", r));
       }
       if (m.active) tracker.track(m.active.id, m.active.proximity);
     });
+    const detectMs = performance.now() - t0;
     lastFrame = {
-      t, width, height, source, delegate, fps, mirrored, landmarks, worldLandmarks: world, features, handFeatures: handFeaturesCache, handLandmarks: handLandmarksCache, motion,
+      t, width, height, source, delegate, fps, mirrored, detectMs, landmarks, worldLandmarks: world, features, handFeatures: handFeaturesCache, handLandmarks: handLandmarksCache, motion,
       tpose: isTPose(features), proximity, best, active, bodyActive: bodyMatch.active, handActive: handMatch.active, bodyBest: bodyMatch.best, handBest: handMatch.best,
       movements: tracker.snapshot(), capture: cap.snapshot, calibration: cal.snapshot, calibrated: !!calibration, hands, silhouette: lastSilhouette,
     };
@@ -391,7 +387,6 @@ export function createPoseEngine(options) {
     handLandmarksCache = null;
     pendingTouch = false;
     settleHandState();
-    keyDispatcher.stopAll();
     background.reset();
     lastSilhouette = null;
     bgInitPromise = background.init().catch(() => null);
@@ -430,7 +425,6 @@ export function createPoseEngine(options) {
     handLandmarksCache = null;
     pendingTouch = false;
     settleHandState();
-    keyDispatcher.stopAll();
     background.reset();
     if (was && !silent) emit("status", { state: STATUS.STOPPED, source });
   }
@@ -536,7 +530,7 @@ export function createPoseEngine(options) {
       running, source, delegate, facingMode: facing, fps, zoom, lens, capabilities, deviceId: videoDeviceId(stream),
       poses: poses.length, movements: tracker.snapshot(), active: bodyMatcher.active() || handMatcher.active(), bodyActive: bodyMatcher.active(), handActive: handMatcher.active(), capturing: capture.active(),
       calibrating: calibrator.active(), calibration, hands: getHands(),
-      keys: keyDispatcher.pending(), heldKeys: keyDispatcher.held(), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
+      gravity: gravitySensor.down(), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
     };
   }
 
@@ -548,8 +542,17 @@ export function createPoseEngine(options) {
     return background.setPlate(imageA, imageB);
   }
 
-  function getKeyDispatcher() {
-    return keyDispatcher;
+  function requestGravity() {
+    return gravitySensor.request();
+  }
+
+  function setGravity(v) {
+    gravitySensor.setGravity(v);
+    return gravitySensor.down();
+  }
+
+  function getGravity() {
+    return gravitySensor.down();
   }
 
   function getBackground() {
@@ -562,7 +565,7 @@ export function createPoseEngine(options) {
 
   function destroy() {
     stop(true);
-    keyDispatcher.destroy();
+    gravitySensor.stop();
     background.close();
     if (detector && detector.close) detector.close();
     detector = null;
@@ -586,7 +589,9 @@ export function createPoseEngine(options) {
     lastFrame: () => lastFrame,
     getSilhouette,
     setPlate,
-    getKeyDispatcher,
+    requestGravity,
+    setGravity,
+    getGravity,
     getBackground,
   };
 }
