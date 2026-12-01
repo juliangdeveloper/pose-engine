@@ -16,8 +16,8 @@
   <title>Pose Engine</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-  <link rel="manifest" href="manifest.json?v=0.13.0">
-  <link rel="stylesheet" href="css/styles.css?v=0.13.0">
+  <link rel="manifest" href="manifest.json?v=0.12.1">
+  <link rel="stylesheet" href="css/styles.css?v=0.12.1">
 </head>
 <body>
   <header class="bar">
@@ -58,7 +58,6 @@
         <span id="zoom-label">1×</span>
       </button>
       <div class="pop-grade" id="pop-grade" hidden aria-hidden="true"></div>
-      <div class="move-banner" id="move-banner" hidden aria-hidden="true"><span id="move-banner-text"></span></div>
       <div class="stage-msg" id="stage-msg">
         <p id="stage-text"></p>
         <p class="stage-hint" id="stage-hint"></p>
@@ -97,7 +96,6 @@
       <footer class="controls">
         <button class="btn btn-primary" type="button" id="btn-camera">Cámara</button>
         <button class="btn btn-capture" type="button" id="btn-capture" aria-pressed="false">Capturar</button>
-        <button class="btn btn-capture" type="button" id="btn-capture-hand" aria-pressed="false">Gesto</button>
         <button class="btn btn-flip" type="button" id="btn-flip" aria-label="Cambiar cámara" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M9.1 7.4 10 5.4h4l.9 2"/>
@@ -116,36 +114,12 @@
         <button class="list-btn" type="button" id="btn-poses" aria-haspopup="dialog">
           <span>Poses</span><span class="badge" id="poses-count">0</span>
         </button>
-        <button class="list-btn" type="button" id="btn-hands" aria-haspopup="dialog">
-          <span>Gestos</span><span class="badge" id="hands-count">0</span>
-        </button>
         <button class="list-btn" type="button" id="btn-moves" aria-haspopup="dialog">
           <span>Movimientos</span><span class="badge" id="moves-count">0</span>
-        </button>
-        <button class="list-btn list-btn-wide" type="button" id="btn-history" aria-haspopup="dialog">
-          <span>Historial</span>
         </button>
       </nav>
     </aside>
   </div>
-
-  <dialog class="sheet lib" id="history">
-    <div class="lib-body">
-      <div class="lib-head">
-        <h2 class="edit-title" id="history-title">Historial</h2>
-        <button class="close-btn" type="button" id="history-close" aria-label="Cerrar">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
-      </div>
-      <div class="lib-main" id="history-main"></div>
-      <div class="lib-foot" id="history-foot">
-        <div class="lib-actions">
-          <button class="btn" type="button" id="btn-new-session">Nueva sesión</button>
-          <button class="btn btn-danger" type="button" id="btn-delete-sessions">Borrar sesiones</button>
-        </div>
-      </div>
-    </div>
-  </dialog>
 
   <dialog class="sheet" id="info">
     <form method="dialog" class="sheet-body">
@@ -153,13 +127,13 @@
       <p>La cámara se procesa en tu dispositivo. Solo se guardan los datos de tus poses, nunca fotos ni video.</p>
       <p>Al abrir la cámara por primera vez haz la pose T, quieto, con todo el cuerpo a la vista: la app mide tus proporciones y cómo está puesta la cámara para comparar las poses igual desde cualquier ángulo. Si cambias de cámara o de lugar, pulsa Calibrar.</p>
       <p>Para capturar una pose pulsa Capturar y haz la pose T. Tras la cuenta de 3 segundos se guarda la pose en la que estés.</p>
-      <p>Un movimiento es una secuencia de poses y gestos. Cada vez que la completas suma una repetición, calificada Excelente, Bien u OK según qué tan cerca llegaste a cada paso.</p>
-      <p>Para capturar un gesto pulsa Gestos y toca la pantalla con la mano a la vista, sin pose T ni calibración. Tras la cuenta de 3 segundos se guarda el gesto y se compara igual que las poses. El punto junto al botón de detalle está en verde cuando la detección de manos está activa y en gris cuando está inactiva.</p>
+      <p>Un movimiento es una secuencia de poses. Cada vez que la completas suma una repetición, calificada Excelente, Bien u OK según qué tan cerca llegaste a cada pose.</p>
+      <p>Para capturar una pose de mano toca la pantalla con la mano a la vista. Tras la cuenta de 3 segundos se guarda la pose de mano y se compara igual que las del cuerpo. El punto junto al botón de detalle está en verde cuando la detección de manos está activa y en gris cuando está inactiva.</p>
       <p class="tenue" id="info-version"></p>
       <button class="btn btn-primary" value="close">Cerrar</button>
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=0.13.0"></script>
+  <script type="module" src="js/app.js?v=0.12.1"></script>
 </body>
 </html>
