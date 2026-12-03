@@ -49,12 +49,15 @@ export function createMovementTracker() {
       }
       const next = (st.step + 1) % seq.length;
       if (poseId === seq[next]) {
-        if (next === 0) {
+        if (next === seq.length - 1) {
           st.count += 1;
           const peaks = st.peaks.slice();
+          peaks[next] = proximity;
           const worst = Math.min.apply(null, peaks);
           reps.push({ movement: m.id, name: m.name, count: st.count, durationMs: t - st.startedAt, proximity: worst, grade: gradeFor(worst), steps: seq.map((id, i) => ({ pose: id, peak: peaks[i] })) });
-          begin(st, t, proximity);
+          st.step = -1;
+          st.peaks = [];
+          st.lastAt = t;
         } else {
           st.step = next;
           st.peaks[next] = proximity;

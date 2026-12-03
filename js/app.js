@@ -1,8 +1,8 @@
-import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.13.0";
-import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.13.0";
-import { mountCapture } from "../engine/v2/capture-ui.js?v=0.13.0";
-import { mountLibrary } from "../engine/v2/library-ui.js?v=0.13.0";
-import { mountHands } from "../engine/v2/hands-ui.js?v=0.13.0";
+import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.13.1";
+import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.13.1";
+import { mountCapture } from "../engine/v2/capture-ui.js?v=0.13.1";
+import { mountLibrary } from "../engine/v2/library-ui.js?v=0.13.1";
+import { mountHands } from "../engine/v2/hands-ui.js?v=0.13.1";
 import { mountSessions } from "./sessions-ui.js";
 import { loadSessions, saveSessions, startSession, sessionEntry, sessionDurationMs, formatClock, formatDateTime, formatDuration } from "./sessions.js";
 import {

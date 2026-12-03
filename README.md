@@ -13,7 +13,7 @@
 - Abre la cámara y sigue la silueta de la pose T para calibrar.
 - Captura una pose de cuerpo: haz la pose T y, tras la cuenta de 3 segundos, se guarda la pose en la que estés.
 - Captura un gesto de mano tocando la pantalla con la mano a la vista: no necesita pose T ni calibración. La mano izquierda y la derecha cuentan como el mismo gesto.
-- Arma movimientos en Movimientos: una secuencia de poses y gestos, por ejemplo Arriba → Abajo. Al detectarlo verás su nombre a todo el ancho sobre ti, con la calificación debajo.
+- Arma movimientos en Movimientos: una secuencia de poses y gestos, por ejemplo Arriba → Abajo. El movimiento cuenta una repetición al llegar a su última pose, y las poses cambian en cuanto otra se parece más a la tuya. Al detectarlo verás su nombre a todo el ancho sobre ti, con la calificación debajo.
 - Graba una sesión con «Grabar sesión»: mientras esté activa se registran las poses, gestos y movimientos con su hora y calificación. En Sesiones ves el historial, abres el detalle, renombras o borras.
 - Cuenta repeticiones con contador grande, barra de recorrido y destello en el borde: verde al contar, rojo si quedó a medias.
 - La detección es en 3D respecto a tu cuerpo: el dispositivo puede estar inclinado, más alto, más lejos o más cerca y las poses guardadas siguen detectándose. Con el sensor de movimiento activo la gravedad se lee en vivo para mantener la estabilidad.

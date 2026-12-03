@@ -1,7 +1,7 @@
 import { compareFeatures } from "./features.js";
 import { gradeFor } from "./grading.js";
 
-export const MATCH_DEFAULTS = Object.freeze({ enter: 0.65, exit: 0.55, switchMargin: 0.05, enterMs: 120 });
+export const MATCH_DEFAULTS = Object.freeze({ enter: 0.65, exit: 0.55, switchMargin: 0, enterMs: 120 });
 
 export function createPoseMatcher(options) {
   const o = Object.assign({}, MATCH_DEFAULTS, options);
