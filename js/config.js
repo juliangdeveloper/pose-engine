@@ -1,10 +1,11 @@
 export const APP_ID = "pose-engine";
-export const APP_VERSION = "0.13.1";
+export const APP_VERSION = "0.14.0";
 export const STATS_KEY = "pose-engine.stats";
 export const CAMERA_KEY = "pose-engine.camera";
 export const LENS_KEY = "pose-engine.lens";
 export const LIBRARY_KEY = "pose-engine.library";
 export const CALIBRATION_KEY = "pose-engine.calibration";
+export const HAND_CALIBRATION_KEY = "pose-engine.hand-calibration";
 export const DETAIL_KEY = "pose-engine.detail";
 export const DETAIL_ON = "1";
 export const DETAIL_OFF = "0";
@@ -120,7 +121,8 @@ export const TEXT = Object.freeze({
   waitTNext: "Haz la pose T para capturar otra",
   releaseT: "Baja los brazos para capturar otra",
   releaseFirst: "Baja los brazos y haz la pose T para capturar",
-  calibrate: "Calibrar",
+  calibrate: "Cuerpo",
+  calibrateHand: "Mano",
   calibrateSkip: "Omitir",
   detail: "Detalle",
   calWait: "Haz la pose T",
@@ -139,6 +141,20 @@ export const TEXT = Object.freeze({
     return "Muestra el cuerpo completo";
   },
   holdT: "Mantén la pose T",
+  handCalWait: "Muestra la palma abierta hacia la cámara",
+  handCalWaitHint: "Dedos extendidos y la mano cerca de la cámara",
+  handCalHold: "Quédate quieto",
+  handCalHoldHint: "sin mover la mano",
+  handCalDone: "Mano calibrada",
+  handCalMissing: (m) => {
+    if (m.indexOf("open") !== -1) return "Abre la palma y extiende los dedos";
+    if (m.indexOf("near") !== -1) return "Acércate un poco a la cámara";
+    return "Muestra la mano completa";
+  },
+  video: "Video",
+  videoPlay: "Reproducir",
+  videoPause: "Pausa",
+  videoMarkers: (n) => (n === 1 ? "1 movimiento detectado" : n + " movimientos detectados"),
   countdown: "Ponte en la pose",
   captured: "guardada",
   captureFailed: "No se vio el cuerpo. Vuelve a hacer la pose T.",

@@ -120,12 +120,13 @@ export function mountCapture(host, options) {
     const c = calibration.snapshot || { state: "waiting", progress: 0, missing: [] };
     const holding = c.state === "holding";
     const missing = c.missing && c.missing.length ? c.missing : [];
+    const T = calibration.texts || texts;
     banner.dataset.state = holding ? "holding" : "waiting";
     bannerHold.style.transform = "scaleX(" + (holding ? c.progress : 0).toFixed(3) + ")";
-    bannerTitle.textContent = holding ? texts.calHold : texts.calWait;
-    if (missing.length) bannerHint.textContent = texts.missing(missing);
-    else if (holding) bannerHint.textContent = Math.round((c.progress || 0) * 100) + "%" + (texts.calHoldHint ? " · " + texts.calHoldHint : "");
-    else bannerHint.textContent = texts.calWaitHint || "";
+    bannerTitle.textContent = holding ? (T.calHold || texts.calHold) : (T.calWait || texts.calWait);
+    if (missing.length) bannerHint.textContent = (T.missing || texts.missing)(missing);
+    else if (holding) bannerHint.textContent = Math.round((c.progress || 0) * 100) + "%" + ((T.calHoldHint || texts.calHoldHint) ? " · " + (T.calHoldHint || texts.calHoldHint) : "");
+    else bannerHint.textContent = T.calWaitHint || texts.calWaitHint || "";
     return true;
   }
 

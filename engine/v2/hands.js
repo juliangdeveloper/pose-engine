@@ -138,7 +138,8 @@ export function createHandLandmarker(options) {
     lastTs = ts;
     const r = landmarker.detectForVideo(source, ts);
     if (!r || !r.landmarks || !r.landmarks.length) return { landmarks: null, worldLandmarks: null };
-    return { landmarks: r.landmarks[0], worldLandmarks: r.worldLandmarks && r.worldLandmarks[0] ? r.worldLandmarks[0] : null };
+    const handedness = r.handednesses && r.handednesses[0] && r.handednesses[0][0] && r.handednesses[0][0].categoryName ? r.handednesses[0][0].categoryName : "";
+    return { landmarks: r.landmarks[0], worldLandmarks: r.worldLandmarks && r.worldLandmarks[0] ? r.worldLandmarks[0] : null, handedness };
   }
 
   return {
@@ -171,7 +172,7 @@ export function createHandLandmarker(options) {
           if (built) {
             const first = run(built.canvas, tMs);
             if (first && first.landmarks) {
-              return { landmarks: remapHandLandmarks(first.landmarks, built.crop), worldLandmarks: first.worldLandmarks };
+              return { landmarks: remapHandLandmarks(first.landmarks, built.crop), worldLandmarks: first.worldLandmarks, handedness: first.handedness };
             }
           }
         } catch (e) {}

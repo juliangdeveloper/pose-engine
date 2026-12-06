@@ -1,11 +1,16 @@
 import { LANDMARK } from "./landmarks.js";
 import { bodyFrame, isTPose, LIMB_SEGMENTS, MATCH_TOLERANCE } from "./features.js";
+import { poseHandMeasure, footMeasure, computeHandCalibration, validHandCalibration, fingerExtension, HAND_CALIBRATION_DEFAULTS } from "./zcorrect.js";
 
-export const CALIBRATION_VERSION = 1;
+export const CALIBRATION_VERSION = 2;
 export const CALIBRATION_STATE = Object.freeze({ IDLE: "idle", WAITING: "waiting", HOLDING: "holding" });
 export const CALIBRATION_RESULT = Object.freeze({ CALIBRATED: "calibrated" });
 export const CALIBRATION_DEFAULTS = Object.freeze({ holdMs: 1500, maxMotion: 0.11, minNoseDepth: 0.02 });
 export const BODY_PART = Object.freeze({ LEFT_ARM: "leftArm", RIGHT_ARM: "rightArm", LEFT_LEG: "leftLeg", RIGHT_LEG: "rightLeg" });
+export const HAND_MISSING = Object.freeze({ HAND: "hand", OPEN: "open", NEAR: "near" });
+export const VIDEO_FALLBACK_MIN_VIS = 0.25;
+export const VIDEO_FALLBACK_TAIL = 60;
+export const VIDEO_CAL_MAX = 300;
 
 const PART_SEGMENTS = Object.freeze({
   [BODY_PART.LEFT_ARM]: ["leftUpperArm", "leftForearm"],
@@ -15,10 +20,17 @@ const PART_SEGMENTS = Object.freeze({
 });
 const SHOULDERS = [LANDMARK.left_shoulder, LANDMARK.right_shoulder];
 const HIPS = [LANDMARK.left_hip, LANDMARK.right_hip];
+const FULL_BODY = SHOULDERS.concat(HIPS, [LANDMARK.left_elbow, LANDMARK.right_elbow, LANDMARK.left_wrist, LANDMARK.right_wrist, LANDMARK.left_knee, LANDMARK.right_knee, LANDMARK.left_ankle, LANDMARK.right_ankle]);
+const HAND_JOINTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 const ROUND = 1000;
+const EPS = 1e-6;
 
 function round(v) {
   return Math.round(v * ROUND) / ROUND;
+}
+
+function pointDist(a, b) {
+  return Math.hypot((a.x || 0) - (b.x || 0), (a.y || 0) - (b.y || 0), (a.z || 0) - (b.z || 0));
 }
 
 function finite(p) {
@@ -35,9 +47,23 @@ function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
 }
 
+function imgDist(a, b, aspect) {
+  return Math.hypot((a.x - b.x) * (aspect || 1), a.y - b.y);
+}
+
 function median(list) {
   const s = list.filter(isFinite).sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : NaN;
+}
+
+function projected(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function highPercentile(list, p) {
+  const s = list.filter(isFinite).sort((a, b) => a - b);
+  if (!s.length) return NaN;
+  return s[Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)))];
 }
 
 export function missingParts(features, minVis) {
@@ -48,6 +74,8 @@ export function missingParts(features, minVis) {
 
 export function computeCalibration(samples, options) {
   const o = Object.assign({}, CALIBRATION_DEFAULTS, options);
+  const minVis = typeof o.minVis === "number" ? o.minVis : MATCH_TOLERANCE.minVisibility;
+  const aspect = typeof o.aspect === "number" && o.aspect > 0 ? o.aspect : 1;
   const frames = (samples || []).filter((s) => s && s.world && s.landmarks && SHOULDERS.concat(HIPS).every((i) => finite(s.world[i])));
   if (!frames.length) return null;
   let dx = 0, dy = 0, dz = 0, nose = 0, noseN = 0;
@@ -56,7 +84,7 @@ export function computeCalibration(samples, options) {
     if (!frame) return;
     dx -= frame.up.x; dy -= frame.up.y; dz -= frame.up.z;
     const n = s.world[LANDMARK.nose];
-    if (finite(n) && (s.landmarks[LANDMARK.nose].visibility === undefined || s.landmarks[LANDMARK.nose].visibility >= MATCH_TOLERANCE.minVisibility)) {
+    if (finite(n) && (s.landmarks[LANDMARK.nose].visibility === undefined || s.landmarks[LANDMARK.nose].visibility >= minVis)) {
       const m = mid(s.world, SHOULDERS);
       nose += (n.x - m.x) * frame.forward.x + (n.y - m.y) * frame.forward.y + ((n.z || 0) - m.z) * frame.forward.z;
       noseN++;
@@ -65,17 +93,56 @@ export function computeCalibration(samples, options) {
   const dn = Math.hypot(dx, dy, dz);
   if (!dn) return null;
   const noseDepth = noseN ? nose / noseN : 0;
+  const torsoOf = (s) => imgDist(mid(s.landmarks, SHOULDERS), mid(s.landmarks, HIPS), aspect);
+  const torsoWorldOf = (s) => pointDist(mid(s.world, SHOULDERS), mid(s.world, HIPS));
+  const torsoSamples = frames.map(torsoWorldOf).filter((x) => x > EPS);
+  if (!torsoSamples.length) return null;
   const len = {};
   const vis = {};
   LIMB_SEGMENTS.forEach(([name, a, b]) => {
-    const seen = frames.filter((s) => Math.min(s.landmarks[a].visibility ?? 1, s.landmarks[b].visibility ?? 1) >= MATCH_TOLERANCE.minVisibility && finite(s.world[a]) && finite(s.world[b]));
+    const seen = frames.filter((s) => Math.min(s.landmarks[a].visibility ?? 1, s.landmarks[b].visibility ?? 1) >= minVis && finite(s.world[a]) && finite(s.world[b]));
     vis[name] = round(seen.length / frames.length);
-    if (seen.length * 2 >= frames.length) len[name] = round(median(seen.map((s) => dist(s.world[a], s.world[b]))));
+    if (seen.length * 2 >= frames.length) {
+      const ratios = seen.map((s) => {
+        const t2 = torsoWorldOf(s);
+        return t2 > EPS ? pointDist(s.world[a], s.world[b]) / t2 : NaN;
+      }).filter(isFinite);
+      if (ratios.length) len[name] = round(highPercentile(ratios, 0.95));
+    }
   });
-  const shoulderWidth = median(frames.map((s) => dist(s.world[SHOULDERS[0]], s.world[SHOULDERS[1]])));
-  const hipWidth = median(frames.map((s) => dist(s.world[HIPS[0]], s.world[HIPS[1]])));
-  const torso = median(frames.map((s) => dist(mid(s.world, SHOULDERS), mid(s.world, HIPS))));
-  const body = { shoulderWidth: round(shoulderWidth), hipWidth: round(hipWidth), torso: round(torso) };
+  const PAIRS = Object.freeze({ leftUpperArm: "rightUpperArm", rightUpperArm: "leftUpperArm", leftForearm: "rightForearm", rightForearm: "leftForearm", leftThigh: "rightThigh", rightThigh: "leftThigh", leftShin: "rightShin", rightShin: "leftShin" });
+  Object.keys(PAIRS).forEach((name) => {
+    if (!(name in len) && len[PAIRS[name]]) len[name] = len[PAIRS[name]];
+  });
+  const ratioOf = (list) => {
+    const ratios = list.map((x) => (x.t > EPS ? x.v / x.t : NaN)).filter(isFinite);
+    return ratios.length ? round(median(ratios)) : 0;
+  };
+  const shoulderWidth = ratioOf(frames.map((s) => ({ v: imgDist(s.landmarks[SHOULDERS[0]], s.landmarks[SHOULDERS[1]], aspect), t: torsoOf(s) })));
+  const hipWidth = ratioOf(frames.map((s) => ({ v: imgDist(s.landmarks[HIPS[0]], s.landmarks[HIPS[1]], aspect), t: torsoOf(s) })));
+  const body = { shoulderWidth, hipWidth, torso: 1 };
+  const measureScale = (s) => {
+    const t2 = torsoOf(s);
+    return t2 > EPS ? 1 / t2 : 0;
+  };
+  const handSize = {};
+  const footSize = {};
+  ["left", "right"].forEach((side) => {
+    const hs = frames.map((s) => {
+      const k = measureScale(s);
+      const m = poseHandMeasure(s.landmarks, side, aspect);
+      return k > 0 && m > 0 ? m * k : NaN;
+    }).filter(isFinite);
+    const fs = frames.map((s) => {
+      const k = measureScale(s);
+      const m = footMeasure(s.landmarks, side, aspect);
+      return k > 0 && m > 0 ? m * k : NaN;
+    }).filter(isFinite);
+    const h = median(hs);
+    const f = median(fs);
+    if (isFinite(h)) handSize[side] = round(h);
+    if (isFinite(f)) footSize[side] = round(f);
+  });
   return {
     v: CALIBRATION_VERSION,
     down: [round(dx / dn), round(dy / dn), round(dz / dn)],
@@ -83,8 +150,27 @@ export function computeCalibration(samples, options) {
     len,
     vis,
     body,
+    handSize,
+    footSize,
     missing: Object.keys(PART_SEGMENTS).filter((part) => PART_SEGMENTS[part].some((name) => !(name in len))),
   };
+}
+
+export function videoFallbackCalibration(frames, aspect) {
+  const list = Array.isArray(frames) ? frames : [];
+  let end = -1;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s || !s.landmarks || !s.world) continue;
+    if (FULL_BODY.every((j) => finite(s.world[j]) && (s.landmarks[j].visibility === undefined || s.landmarks[j].visibility >= VIDEO_FALLBACK_MIN_VIS))) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return null;
+  const want = end + 1 + VIDEO_FALLBACK_TAIL;
+  if (list.length < want && list.length < VIDEO_CAL_MAX) return null;
+  return computeCalibration(list.slice(0, Math.min(list.length, want)), { aspect, minVis: VIDEO_FALLBACK_MIN_VIS });
 }
 
 export function validCalibration(c) {
@@ -127,7 +213,7 @@ export function createCalibrationFlow(options) {
     return dist(m, anchor) / torso > o.maxMotion;
   }
 
-  function update(features, landmarks, world, t) {
+  function update(features, landmarks, world, t, frameOptions) {
     if (state === CALIBRATION_STATE.IDLE) return { snapshot: snapshot(t), result: null };
     missing = features ? missingParts(features) : [];
     const tpose = isTPose(features) && !!world && SHOULDERS.concat(HIPS).every((i) => finite(world[i]));
@@ -145,16 +231,16 @@ export function createCalibrationFlow(options) {
           samples = [];
           anchor = null;
         } else {
-        const calibration = computeCalibration(samples, o);
-        if (calibration) {
-          result = { type: CALIBRATION_RESULT.CALIBRATED, calibration };
-          state = CALIBRATION_STATE.IDLE;
-          samples = [];
-          anchor = null;
-        } else {
-          state = CALIBRATION_STATE.WAITING;
-          samples = [];
-        }
+          const calibration = computeCalibration(samples, Object.assign({}, o, frameOptions || {}));
+          if (calibration) {
+            result = { type: CALIBRATION_RESULT.CALIBRATED, calibration };
+            state = CALIBRATION_STATE.IDLE;
+            samples = [];
+            anchor = null;
+          } else {
+            state = CALIBRATION_STATE.WAITING;
+            samples = [];
+          }
         }
       }
     }
@@ -163,3 +249,88 @@ export function createCalibrationFlow(options) {
 
   return { start, cancel, update, state: () => state, active: () => state !== CALIBRATION_STATE.IDLE };
 }
+
+export function createHandCalibrationFlow(options) {
+  const o = Object.assign({}, HAND_CALIBRATION_DEFAULTS, options);
+  let state = CALIBRATION_STATE.IDLE;
+  let heldSince = 0;
+  let samples = [];
+  let anchor = null;
+  let missing = [];
+
+  function snapshot(t) {
+    const progress = state === CALIBRATION_STATE.HOLDING ? Math.min(1, (t - heldSince) / o.holdMs) : 0;
+    return { state, progress, missing: missing.slice() };
+  }
+
+  function start() {
+    state = CALIBRATION_STATE.WAITING;
+    samples = [];
+    anchor = null;
+    missing = [];
+  }
+
+  function cancel() {
+    state = CALIBRATION_STATE.IDLE;
+    samples = [];
+    anchor = null;
+    missing = [];
+  }
+
+  function ready(landmarks, world, near) {
+    missing = [];
+    if (!near) missing.push(HAND_MISSING.NEAR);
+    if (!world || !landmarks || world.length < 21 || landmarks.length < 21 || !world.every(finite)) {
+      missing.push(HAND_MISSING.HAND);
+      return false;
+    }
+    const low = HAND_JOINTS.some((i) => landmarks[i].visibility !== undefined && landmarks[i].visibility < o.minVisibility);
+    if (low) {
+      missing.push(HAND_MISSING.HAND);
+      return false;
+    }
+    const ext = fingerExtension(world);
+    if (ext.length < 5 || ext.some((v) => v < o.minExtension)) {
+      missing.push(HAND_MISSING.OPEN);
+      return false;
+    }
+    return missing.length === 0;
+  }
+
+  function moved(world) {
+    if (!anchor || !world) return false;
+    const w = world[0];
+    if (!finite(w)) return false;
+    return dist(w, anchor) > o.maxMotion;
+  }
+
+  function update(landmarks, world, near, t) {
+    if (state === CALIBRATION_STATE.IDLE) return { snapshot: snapshot(t), result: null };
+    const ok = ready(landmarks, world, near);
+    let result = null;
+    if (state === CALIBRATION_STATE.WAITING) {
+      if (ok) { state = CALIBRATION_STATE.HOLDING; heldSince = t; samples = []; anchor = world[0]; }
+    } else if (state === CALIBRATION_STATE.HOLDING) {
+      if (!ok || moved(world)) { state = CALIBRATION_STATE.WAITING; samples = []; anchor = null; }
+    }
+    if (state === CALIBRATION_STATE.HOLDING) {
+      samples.push({ landmarks, world });
+      if (t - heldSince >= o.holdMs) {
+        const calibration = computeHandCalibration(samples, o);
+        if (calibration) {
+          result = { type: CALIBRATION_RESULT.CALIBRATED, calibration };
+          state = CALIBRATION_STATE.IDLE;
+        } else {
+          state = CALIBRATION_STATE.WAITING;
+        }
+        samples = [];
+        anchor = null;
+      }
+    }
+    return { snapshot: snapshot(t), result };
+  }
+
+  return { start, cancel, update, state: () => state, active: () => state !== CALIBRATION_STATE.IDLE };
+}
+
+export { computeHandCalibration, validHandCalibration };

@@ -65,7 +65,7 @@ const LINES = Object.freeze([
   [SEGMENT.SHOULDER_LINE, "left_shoulder", "right_shoulder"],
   [SEGMENT.HIP_LINE, "left_hip", "right_hip"],
 ]);
-const HAND_SEGMENTS = Object.freeze([
+export const HAND_SEGMENTS = Object.freeze([
   [SEGMENT.PALM_INDEX, 0, 5],
   [SEGMENT.PALM_MIDDLE, 0, 9],
   [SEGMENT.PALM_RING, 0, 13],
@@ -91,7 +91,6 @@ const HAND_INDEX_MCP = 5;
 const HAND_MIDDLE_MCP = 9;
 const HAND_PINKY_MCP = 17;
 export const LIMB_SEGMENTS = Object.freeze(LIMBS.map(([name, a, b]) => Object.freeze([name, LANDMARK[a], LANDMARK[b]])));
-export const DEPTH_GAIN_MAX = 2.5;
 const LEFT_OUT = Object.freeze([-1, 0, 0]);
 const RIGHT_OUT = Object.freeze([1, 0, 0]);
 const RAD_TO_DEG = 180 / Math.PI;
@@ -147,39 +146,6 @@ function hasWorld(world) {
 
 function vec(a) {
   return Array.isArray(a) && a.length === 3 && a.every(isFinite) ? unit({ x: a[0], y: a[1], z: a[2] }) : null;
-}
-
-function deepen(d, len) {
-  if (!(len > 0)) return d;
-  const z = d.z || 0;
-  const need = len * len - d.x * d.x - d.y * d.y;
-  if (need <= z * z) return d;
-  const gain = Math.min(DEPTH_GAIN_MAX, Math.sqrt(need) / Math.max(Math.abs(z), EPS));
-  return { x: d.x, y: d.y, z: z * gain };
-}
-
-function correct(points, cal) {
-  const body = cal.body || {};
-  const len = cal.len || {};
-  const out = points.slice();
-  const at = (q) => ({ x: q.x, y: q.y, z: q.z || 0 });
-  const P = (n) => at(points[LANDMARK[n]]);
-  const set = (n, q) => { out[LANDMARK[n]] = Object.assign({}, points[LANDMARK[n]], q); };
-  const midHip = scale(add(P("left_hip"), P("right_hip")), 0.5);
-  const midShoulder = scale(add(P("left_shoulder"), P("right_shoulder")), 0.5);
-  const halfHip = deepen(scale(sub(P("right_hip"), P("left_hip")), 0.5), body.hipWidth / 2);
-  set("right_hip", add(midHip, halfHip));
-  set("left_hip", sub(midHip, halfHip));
-  const shoulderMid = add(midHip, deepen(sub(midShoulder, midHip), body.torso));
-  const halfShoulder = deepen(scale(sub(P("right_shoulder"), P("left_shoulder")), 0.5), body.shoulderWidth / 2);
-  set("right_shoulder", add(shoulderMid, halfShoulder));
-  set("left_shoulder", sub(shoulderMid, halfShoulder));
-  LIMBS.forEach(([name, a, b]) => {
-    const pa = out[LANDMARK[a]];
-    if (!finite(pa) || !finite(points[LANDMARK[a]]) || !finite(points[LANDMARK[b]])) return;
-    set(b, add(at(pa), deepen(sub(P(b), P(a)), len[name])));
-  });
-  return out;
 }
 
 export function upgradeFeatures(f) {
@@ -245,8 +211,7 @@ export function poseFeatures(landmarks, world, options) {
   if (!landmarks) return null;
   const metric = hasWorld(world);
   const cal = options && options.calibration;
-  const base = metric ? normalizeToCalibration(world, cal) : landmarks;
-  const points = metric ? (cal && cal.len ? correct(base, cal) : base) : landmarks;
+  const points = metric ? (options && options.corrected ? world : normalizeToCalibration(world, cal)) : landmarks;
   const frame = bodyFrame(points, cal && cal.chirality);
   if (!frame) return null;
   const seg = {};

@@ -16,15 +16,16 @@
   <title>Pose Engine</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-  <link rel="manifest" href="manifest.json?v=0.13.1">
-  <link rel="stylesheet" href="css/styles.css?v=0.13.1">
+  <link rel="manifest" href="manifest.json?v=0.14.0">
+  <link rel="stylesheet" href="css/styles.css?v=0.14.0">
 </head>
 <body>
   <header class="bar">
     <p class="bar-title">Pose Engine</p>
     <div class="bar-end">
       <span class="bar-version" id="bar-version"></span>
-      <button class="pill-btn" type="button" id="btn-calibrate" aria-pressed="false">Calibrar</button>
+      <button class="pill-btn" type="button" id="btn-calibrate" aria-pressed="false">Cuerpo</button>
+      <button class="pill-btn" type="button" id="btn-calibrate-hand" aria-pressed="false">Mano</button>
       <button class="icon-btn" type="button" id="btn-info" aria-label="Información">i</button>
     </div>
   </header>
@@ -66,6 +67,15 @@
         <p id="stage-text"></p>
         <p class="stage-hint" id="stage-hint"></p>
       </div>
+      <p class="video-info" id="video-info" hidden aria-live="polite"></p>
+      <div class="video-bar" id="video-bar" hidden>
+        <button class="video-play" type="button" id="btn-play" aria-label="Reproducir">▶</button>
+        <div class="video-track" id="video-track">
+          <div class="video-progress" id="video-progress"></div>
+          <div class="video-markers" id="video-markers"></div>
+        </div>
+        <span class="video-time" id="video-time">0:00</span>
+      </div>
     </main>
 
     <aside class="panel">
@@ -100,6 +110,8 @@
       <footer class="controls">
         <button class="btn btn-primary" type="button" id="btn-camera">Cámara</button>
         <button class="btn btn-capture" type="button" id="btn-capture" aria-pressed="false">Capturar</button>
+        <button class="btn" type="button" id="btn-video">Video</button>
+        <input type="file" id="video-file" accept="video/*" hidden>
         <button class="btn btn-flip" type="button" id="btn-flip" aria-label="Cambiar cámara" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M9.1 7.4 10 5.4h4l.9 2"/>
@@ -135,8 +147,9 @@
     <form method="dialog" class="sheet-body">
       <h2>Pose Engine</h2>
       <p>La cámara se procesa en tu dispositivo. Solo se guardan los datos de tus poses, nunca fotos ni video.</p>
-      <p>Al abrir la cámara por primera vez haz la pose T, quieto, con todo el cuerpo a la vista: la app mide tus proporciones para comparar las poses igual desde cualquier ángulo, distancia o inclinación del iPad. Si cambias de cámara o de lugar, pulsa Calibrar.</p>
+      <p>Al abrir la cámara por primera vez haz la pose T, quieto, con todo el cuerpo a la vista: la app mide tus proporciones para comparar las poses igual desde cualquier ángulo, distancia o inclinación del iPad. Si cambias de cámara o de lugar, pulsa Cuerpo. Pulsa Mano y muestra la palma abierta hacia la cámara, con los dedos extendidos y cerca, para calibrar los gestos de la mano.</p>
       <p>Para capturar una pose pulsa Capturar y haz la pose T. Tras la cuenta de 3 segundos se guarda la pose en la que estés.</p>
+      <p>Carga un video con Video: el motor lo procesa y marca los movimientos detectados sobre su barra de control. Toca un marcador para saltar a ese tramo, verlo y confirmar qué movimiento fue.</p>
       <p>Un movimiento es una secuencia de poses y gestos de la mano. Cada vez que la completas suma una repetición, calificada Excelente, Bien u OK según qué tan cerca llegaste a cada pose, y su nombre aparece sobre el video con la calificación debajo.</p>
       <p>Para capturar un gesto de la mano toca la pantalla con la mano a la vista. Tras la cuenta de 3 segundos se guarda el gesto, sin necesidad de la pose T ni de calibrar. El punto junto al botón de detalle está en verde cuando la detección de manos está activa y en gris cuando está inactiva.</p>
       <p>Pulsa Grabar sesión para registrar lo que detectes (poses, gestos y movimientos, con hora y calificación) y vuelve a pulsarla para parar. En Sesiones ves el historial, abres el detalle, renombras y borras cada sesión.</p>
@@ -145,6 +158,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=0.13.1"></script>
+  <script type="module" src="js/app.js?v=0.14.0"></script>
 </body>
 </html>

@@ -1,12 +1,12 @@
-import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration } from "../engine/v2/index.js?v=0.13.1";
-import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.13.1";
-import { mountCapture } from "../engine/v2/capture-ui.js?v=0.13.1";
-import { mountLibrary } from "../engine/v2/library-ui.js?v=0.13.1";
-import { mountHands } from "../engine/v2/hands-ui.js?v=0.13.1";
+import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration, validHandCalibration } from "../engine/v2/index.js?v=0.14.0";
+import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.14.0";
+import { mountCapture } from "../engine/v2/capture-ui.js?v=0.14.0";
+import { mountLibrary } from "../engine/v2/library-ui.js?v=0.14.0";
+import { mountHands } from "../engine/v2/hands-ui.js?v=0.14.0";
 import { mountSessions } from "./sessions-ui.js";
 import { loadSessions, saveSessions, startSession, sessionEntry, sessionDurationMs, formatClock, formatDateTime, formatDuration } from "./sessions.js";
 import {
-  APP_ID, APP_VERSION, CAMERA_KEY, LENS_KEY, CALIBRATION_KEY, DETAIL_KEY, DETAIL_ON, DETAIL_OFF, CALIBRATION_MAX, STATS_KEY, STAT, STATS, MAX_DPR, PERCENT, COLOR, TEXT,
+  APP_ID, APP_VERSION, CAMERA_KEY, LENS_KEY, CALIBRATION_KEY, HAND_CALIBRATION_KEY, DETAIL_KEY, DETAIL_ON, DETAIL_OFF, CALIBRATION_MAX, STATS_KEY, STAT, STATS, MAX_DPR, PERCENT, COLOR, TEXT,
   NAME_MAX, DESCRIPTION_MAX,
 } from "./config.js";
 import { loadLibrary, saveLibrary, exportLibrary, parseImport, mergeLibrary, newId, nextName, playable, resetLibrary } from "./library.js";
@@ -35,7 +35,8 @@ const ui = {
   msg: $("stage-msg"), msgText: $("stage-text"), msgHint: $("stage-hint"), camera: $("btn-camera"), capture: $("btn-capture"),
   flip: $("btn-flip"), zoom: $("btn-zoom"), zoomLabel: $("zoom-label"), reset: $("btn-reset"), moveAlert: $("move-alert"), moveAlertName: $("move-alert-name"), moveAlertGrade: $("move-alert-grade"),
   posesBtn: $("btn-poses"), gesturesBtn: $("btn-gestures"), movesBtn: $("btn-moves"), sessionsBtn: $("btn-sessions"), posesCount: $("poses-count"), gesturesCount: $("gestures-count"), movesCount: $("moves-count"), sessionsCount: $("sessions-count"), sessionRecord: $("btn-record"),
-  calibrate: $("btn-calibrate"),
+  calibrate: $("btn-calibrate"), calibrateHand: $("btn-calibrate-hand"), videoBtn: $("btn-video"), videoFile: $("video-file"),
+  videoBar: $("video-bar"), videoPlay: $("btn-play"), videoTrack: $("video-track"), videoProgress: $("video-progress"), videoMarkers: $("video-markers"), videoTime: $("video-time"), videoInfo: $("video-info"),
   stageHud: $("stage-hud"), stageReps: $("stage-reps-value"), stageRepsLabel: $("stage-reps-label"), stageTrack: $("stage-track-fill"),
   stageAlert: $("stage-alert"), stageFlash: $("stage-flash"), detail: $("btn-detail"),
 };
@@ -75,6 +76,8 @@ let focusId = null;
 let capturedNote = null;
 let calibrationNote = null;
 let pendingCapture = false;
+let handCalSnapshot = null;
+const videoState = { url: null, analyzing: false, analyzed: false, markers: [] };
 let moveAlertTimer = 0;
 let flashTimer = 0;
 let modelRaf = 0;
@@ -122,10 +125,21 @@ const captureUI = mountCapture(stage, {
   texts: TEXT,
 });
 
+const HAND_TEXTS = {
+  calWait: TEXT.handCalWait,
+  calWaitHint: TEXT.handCalWaitHint,
+  calHold: TEXT.handCalHold,
+  calHoldHint: TEXT.handCalHoldHint,
+  missing: TEXT.handCalMissing,
+};
+
 function renderCaptureUI(snapshot) {
+  const handOn = engine.handCalibrating();
   captureUI.render({
     snapshot: snapshot || null,
-    calibration: { active: engine.calibrating(), snapshot: lastFrame && lastFrame.calibration },
+    calibration: handOn
+      ? { active: true, texts: HAND_TEXTS, snapshot: handCalSnapshot }
+      : { active: engine.calibrating(), snapshot: lastFrame && lastFrame.calibration },
     pending: pendingCapture,
     capturedNote,
     calibrationNote,
@@ -479,6 +493,29 @@ function startCalibration() {
   renderCaptureUI(null);
 }
 
+function storeHandCalibration(calibration) {
+  writeKey(HAND_CALIBRATION_KEY, JSON.stringify(calibration));
+}
+
+function applyHandCalibration() {
+  const raw = localStorage.getItem(HAND_CALIBRATION_KEY);
+  if (!raw) return;
+  try {
+    const c = JSON.parse(raw);
+    if (validHandCalibration(c)) engine.setHandCalibration(c);
+  } catch (e) {}
+}
+
+function startHandCalibration() {
+  calibrationNote = null;
+  capturedNote = null;
+  handCalSnapshot = null;
+  if (engine.calibrating()) engine.cancelCalibration();
+  engine.startHandCalibration();
+  renderCalibrationButton();
+  renderCaptureUI(null);
+}
+
 function finishPendingCapture(needsRelease) {
   if (!pendingCapture) return;
   pendingCapture = false;
@@ -487,9 +524,13 @@ function finishPendingCapture(needsRelease) {
 
 function renderCalibrationButton() {
   const on = engine.calibrating();
+  const handOn = engine.handCalibrating();
   ui.calibrate.textContent = on ? TEXT.calibrateSkip : TEXT.calibrate;
   ui.calibrate.classList.toggle("on", on);
   ui.calibrate.setAttribute("aria-pressed", String(on));
+  ui.calibrateHand.textContent = on || handOn ? TEXT.calibrateSkip : TEXT.calibrateHand;
+  ui.calibrateHand.classList.toggle("on", handOn);
+  ui.calibrateHand.setAttribute("aria-pressed", String(handOn));
 }
 
 function renderZoom() {
@@ -737,6 +778,7 @@ function setRunning(on, src) {
 async function startCamera() {
   if (busy) return false;
   busy = true;
+  clearVideo();
   showMessage(TEXT.loading, TEXT.idleHint);
   try {
     await engine.start({ source: SOURCE.CAMERA });
@@ -807,10 +849,24 @@ engine.on("capture", (c) => {
 
 engine.on("calibration", (c) => {
   if (c.result === CALIBRATION_RESULT.CALIBRATED && c.calibration) {
-    storeCalibration(c.calibration);
-    const missing = c.calibration.missing || [];
-    calibrationNote = { at: performance.now(), title: TEXT.calDone, hint: missing.length ? TEXT.missing(missing) + ". " + TEXT.calPartial : "" };
-    finishPendingCapture(true);
+    if (source === SOURCE.CAMERA) {
+      storeCalibration(c.calibration);
+      const missing = c.calibration.missing || [];
+      calibrationNote = { at: performance.now(), title: TEXT.calDone, hint: missing.length ? TEXT.missing(missing) + ". " + TEXT.calPartial : "" };
+      finishPendingCapture(true);
+    } else {
+      calibrationNote = { at: performance.now(), title: TEXT.calDone, hint: "" };
+    }
+  }
+  renderCalibrationButton();
+  renderCaptureUI(lastFrame && lastFrame.capture);
+});
+
+engine.on("hand-calibration", (h) => {
+  handCalSnapshot = h.snapshot || null;
+  if (h.result === CALIBRATION_RESULT.CALIBRATED && h.calibration) {
+    storeHandCalibration(h.calibration);
+    calibrationNote = { at: performance.now(), title: TEXT.handCalDone, hint: "" };
   }
   renderCalibrationButton();
   renderCaptureUI(lastFrame && lastFrame.capture);
@@ -835,6 +891,11 @@ engine.on("rep", (r) => {
   showMoveAlert(r.name, r.grade);
   flashStage("ok");
   recordEntry("movimiento", r.name, r.grade ? r.grade.label : "", r.proximity);
+  if (source === SOURCE.VIDEO && videoState.analyzing) {
+    const f = engine.lastFrame();
+    videoState.markers.push({ name: r.name, grade: r.grade ? r.grade.label : "", gradeRef: r.grade, at: (f ? f.t : 0), start: Math.max(0, (f ? f.t : 0) - (r.durationMs || 0)), shown: false });
+    renderMarkers();
+  }
   if (source === SOURCE.CAMERA) {
     stats[STAT.REPS_TOTAL] += 1;
     escritorMeta.pedir();
@@ -939,6 +1000,159 @@ ui.calibrate.addEventListener("click", async () => {
   startCalibration();
 });
 
+ui.calibrateHand.addEventListener("click", async () => {
+  if (engine.handCalibrating()) {
+    engine.cancelHandCalibration();
+    renderCalibrationButton();
+    renderCaptureUI(lastFrame && lastFrame.capture);
+    return;
+  }
+  if (!running || source !== SOURCE.CAMERA) {
+    if (!(await startCamera())) return;
+    if (engine.handCalibrating()) return;
+  }
+  startHandCalibration();
+});
+
+function formatVideoTime(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+function renderMarkers() {
+  ui.videoMarkers.textContent = "";
+  const dur = video.duration || 0;
+  videoState.markers.forEach((m) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "video-marker";
+    b.dataset.at = (m.at / 1000).toFixed(2);
+    b.dataset.name = m.name;
+    b.dataset.shown = m.shown ? "1" : "0";
+    b.style.left = dur ? Math.min(100, Math.max(0, (m.at / 1000 / dur) * 100)) + "%" : "0";
+    b.setAttribute("aria-label", m.name + " " + formatVideoTime(m.at));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      jumpToMarker(m);
+    });
+    ui.videoMarkers.appendChild(b);
+  });
+}
+
+function renderVideoTime() {
+  const dur = video.duration || 0;
+  ui.videoProgress.style.width = dur ? (video.currentTime / dur) * 100 + "%" : "0";
+  ui.videoTime.textContent = formatVideoTime(video.currentTime * 1000);
+  ui.videoPlay.textContent = video.paused ? "▶" : "❚❚";
+  ui.videoPlay.setAttribute("aria-label", video.paused ? TEXT.videoPlay : TEXT.videoPause);
+}
+
+function jumpToMarker(m) {
+  m.shown = true;
+  video.currentTime = Math.max(0, (m.start - 300) / 1000);
+  void video.play();
+  ui.videoInfo.hidden = false;
+  ui.videoInfo.textContent = m.name + " · " + m.grade + " · " + formatVideoTime(m.at);
+  showMoveAlert(m.name, m.gradeRef);
+  renderMarkers();
+  renderVideoTime();
+}
+
+function clearVideo() {
+  videoState.analyzing = false;
+  videoState.analyzed = false;
+  videoState.markers = [];
+  if (videoState.url) {
+    URL.revokeObjectURL(videoState.url);
+    videoState.url = null;
+  }
+  video.removeAttribute("src");
+  video.load();
+  ui.videoBar.hidden = true;
+  ui.videoInfo.hidden = true;
+  renderMarkers();
+}
+
+async function startVideo(file) {
+  if (busy) return;
+  busy = true;
+  try {
+    engine.stop();
+    setRunning(false);
+    if (videoState.url) URL.revokeObjectURL(videoState.url);
+    videoState.url = URL.createObjectURL(file);
+    videoState.markers = [];
+    videoState.analyzing = true;
+    videoState.analyzed = false;
+    ui.videoInfo.hidden = true;
+    renderMarkers();
+    video.srcObject = null;
+    video.src = videoState.url;
+    video.muted = true;
+    video.loop = false;
+    await new Promise((res, rej) => {
+      video.onloadedmetadata = res;
+      video.onerror = () => rej(new Error("video-load"));
+    });
+    ui.videoBar.hidden = false;
+    renderVideoTime();
+    await engine.start({ source: SOURCE.VIDEO, video });
+    setRunning(true, SOURCE.VIDEO);
+    hideMessage();
+    video.currentTime = 0;
+    video.playbackRate = 0.5;
+    await video.play();
+  } catch (e) {
+    videoState.analyzing = false;
+    clearVideo();
+    setRunning(false);
+    showMessage(TEXT.idle, TEXT.idleHint);
+  } finally {
+    busy = false;
+  }
+}
+
+video.addEventListener("ended", () => {
+  if (videoState.analyzing) {
+    videoState.analyzing = false;
+    videoState.analyzed = true;
+    video.playbackRate = 1;
+    engine.stop();
+    setRunning(false);
+    lastFrame = null;
+    overlay.clear();
+    renderHud(null);
+    renderHands({ state: "off" });
+    ui.videoInfo.hidden = false;
+    ui.videoInfo.textContent = TEXT.videoMarkers(videoState.markers.length);
+  }
+  renderVideoTime();
+});
+video.addEventListener("timeupdate", renderVideoTime);
+video.addEventListener("play", renderVideoTime);
+video.addEventListener("pause", renderVideoTime);
+
+ui.videoPlay.addEventListener("click", () => {
+  if (video.paused) void video.play();
+  else video.pause();
+  renderVideoTime();
+});
+
+ui.videoTrack.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest(".video-marker")) return;
+  const rect = ui.videoTrack.getBoundingClientRect();
+  const p = rect.width ? (e.clientX - rect.left) / rect.width : 0;
+  video.currentTime = Math.max(0, Math.min(1, p)) * (video.duration || 0);
+  renderVideoTime();
+});
+
+ui.videoBtn.addEventListener("click", () => ui.videoFile.click());
+ui.videoFile.addEventListener("change", () => {
+  const file = ui.videoFile.files && ui.videoFile.files[0];
+  if (file) void startVideo(file);
+  ui.videoFile.value = "";
+});
+
 ui.detail.addEventListener("click", () => {
   detailOn = !detailOn;
   writeKey(DETAIL_KEY, detailOn ? DETAIL_ON : DETAIL_OFF);
@@ -973,6 +1187,7 @@ if (window.ResizeObserver) new ResizeObserver(resizeCanvas).observe(stage);
 $("bar-version").textContent = "v" + APP_VERSION;
 $("info-version").textContent = "v" + APP_VERSION;
 syncEngine();
+applyHandCalibration();
 renderDetailButton();
 renderSessionRecord();
 ui.sessionsCount.textContent = String(sessions.length);
