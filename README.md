@@ -10,7 +10,7 @@
 
 ## Cómo se usa
 
-- Abre la cámara y calibra con «Cuerpo»: sigue la silueta de la pose T y se guarda el largo real de cada hueso. Con «Mano» calibras la palma completa abierta hacia la cámara y se guarda el largo de cada falange. Sin calibración, la app funciona igual.
+- Abre la cámara y calibra con «Cuerpo»: sigue la silueta de la pose T y se guarda el largo real de cada hueso. La T se reconoce en el plano de la pantalla, así que la profundidad estimada de los brazos o un aparato apoyado en el piso o en una mesa no lo impiden; la quietud se toma de los primeros momentos del sostén. Con «Mano» calibras la palma completa abierta hacia la cámara y se guarda el largo de cada falange. Sin calibración, la app funciona igual.
 - Captura una pose de cuerpo: haz la pose T y, tras la cuenta de 3 segundos, se guarda la pose en la que estés.
 - Captura un gesto de mano tocando la pantalla con la mano a la vista: no necesita pose T ni calibración. La mano izquierda y la derecha cuentan como el mismo gesto. En los gestos, la flexión de los dedos sigue pesando.
 - Arma movimientos en Movimientos: una secuencia de poses y gestos, por ejemplo Arriba → Abajo. El movimiento cuenta una repetición al llegar a su última pose, y las poses cambian en cuanto otra se parece más a la tuya. Al detectarlo verás su nombre a todo el ancho sobre ti, con la calificación debajo, y en pantalla el porcentaje de cercanía de cada pose guardada, con la más cercana dibujada sobre ti.

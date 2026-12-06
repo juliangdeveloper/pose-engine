@@ -407,7 +407,9 @@ export function compareFeatures(current, target, tolerance) {
 function along(f, name, dir, minCos, minVis) {
   if (!usableSegment(f, name, minVis)) return false;
   const d = f.seg[name];
-  return d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2] >= minCos;
+  const a = Math.hypot(d[0], d[1]);
+  const b = Math.hypot(dir[0], dir[1]) || 1;
+  return a > EPS && (d[0] * dir[0] + d[1] * dir[1]) / (a * b) >= minCos;
 }
 
 export function reconstructPose(pose, world, landmarks, cal, gravity, aspect) {

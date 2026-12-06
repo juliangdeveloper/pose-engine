@@ -5,7 +5,7 @@ import { poseHandMeasure, footMeasure, computeHandCalibration, validHandCalibrat
 export const CALIBRATION_VERSION = 3;
 export const CALIBRATION_STATE = Object.freeze({ IDLE: "idle", WAITING: "waiting", HOLDING: "holding" });
 export const CALIBRATION_RESULT = Object.freeze({ CALIBRATED: "calibrated" });
-export const CALIBRATION_DEFAULTS = Object.freeze({ holdMs: 1500, maxMotion: 0.11, minNoseDepth: 0.02 });
+export const CALIBRATION_DEFAULTS = Object.freeze({ holdMs: 1500, maxMotion: 0.11, minNoseDepth: 0.02, anchorMs: 300 });
 export const BODY_PART = Object.freeze({ LEFT_ARM: "leftArm", RIGHT_ARM: "rightArm", LEFT_LEG: "leftLeg", RIGHT_LEG: "rightLeg" });
 export const HAND_MISSING = Object.freeze({ HAND: "hand", OPEN: "open", NEAR: "near" });
 export const VIDEO_FALLBACK_MIN_VIS = 0.25;
@@ -202,6 +202,7 @@ export function createCalibrationFlow(options) {
   let heldSince = 0;
   let samples = [];
   let anchor = null;
+  let anchorSamples = [];
   let missing = [];
 
   function snapshot(t) {
@@ -209,10 +210,19 @@ export function createCalibrationFlow(options) {
     return { state, progress, missing: missing.slice() };
   }
 
+  function setAnchor() {
+    anchor = anchorSamples.length ? {
+      x: median(anchorSamples.map((p) => p.x)),
+      y: median(anchorSamples.map((p) => p.y)),
+      z: median(anchorSamples.map((p) => p.z)),
+    } : null;
+  }
+
   function start() {
     state = CALIBRATION_STATE.WAITING;
     samples = [];
     anchor = null;
+    anchorSamples = [];
     missing = [];
   }
 
@@ -220,6 +230,7 @@ export function createCalibrationFlow(options) {
     state = CALIBRATION_STATE.IDLE;
     samples = [];
     anchor = null;
+    anchorSamples = [];
     missing = [];
   }
 
@@ -228,7 +239,7 @@ export function createCalibrationFlow(options) {
     const m = mid(world, SHOULDERS);
     const torso = dist(mid(world, SHOULDERS), mid(world, HIPS));
     if (!(torso > 0)) return false;
-    return dist(m, anchor) / torso > o.maxMotion;
+    return Math.hypot(m.x - anchor.x, m.y - anchor.y) / torso > o.maxMotion;
   }
 
   function update(features, landmarks, world, t, frameOptions) {
@@ -237,17 +248,23 @@ export function createCalibrationFlow(options) {
     const tpose = isTPose(features) && !!world && SHOULDERS.concat(HIPS).every((i) => finite(world[i]));
     let result = null;
     if (state === CALIBRATION_STATE.WAITING) {
-      if (tpose) { state = CALIBRATION_STATE.HOLDING; heldSince = t; samples = []; anchor = mid(world, SHOULDERS); }
+      if (tpose) { state = CALIBRATION_STATE.HOLDING; heldSince = t; samples = []; anchor = null; anchorSamples = []; }
     } else if (state === CALIBRATION_STATE.HOLDING) {
-      if (!tpose || moved(world)) { state = CALIBRATION_STATE.WAITING; samples = []; anchor = null; }
+      const settling = t - heldSince <= o.anchorMs || !anchorSamples.length;
+      if (!tpose || (!settling && moved(world))) { state = CALIBRATION_STATE.WAITING; samples = []; anchor = null; anchorSamples = []; }
     }
     if (state === CALIBRATION_STATE.HOLDING) {
       samples.push({ landmarks, world });
+      if (t - heldSince <= o.anchorMs || !anchorSamples.length) {
+        anchorSamples.push(mid(world, SHOULDERS));
+        setAnchor();
+      }
       if (t - heldSince >= o.holdMs) {
         if (missing.length) {
           state = CALIBRATION_STATE.WAITING;
           samples = [];
           anchor = null;
+          anchorSamples = [];
         } else {
           const calibration = computeCalibration(samples, Object.assign({}, o, frameOptions || {}));
           if (calibration) {
@@ -255,6 +272,7 @@ export function createCalibrationFlow(options) {
             state = CALIBRATION_STATE.IDLE;
             samples = [];
             anchor = null;
+            anchorSamples = [];
           } else {
             state = CALIBRATION_STATE.WAITING;
             samples = [];

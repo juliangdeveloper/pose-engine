@@ -464,13 +464,15 @@ button { font: inherit; color: inherit; }
 .btn-danger { background: transparent; border-color: #ff6b6b; color: #ff6b6b; }
 .btn-danger[data-confirm="true"] { background: #ff6b6b; color: #2a0505; }
 
-.lib-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lib-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 
 .list-btn {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   min-height: 40px;
   padding: 0 12px;
   border-radius: 12px;
@@ -480,6 +482,7 @@ button { font: inherit; color: inherit; }
   font-weight: 600;
   cursor: pointer;
 }
+.list-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .badge { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -640,6 +643,7 @@ button { font: inherit; color: inherit; }
   .layout { flex-direction: row; }
   .panel { width: fit-content; min-width: min(220px, 28vw); max-width: min(280px, 36vw); border-top: 0; border-left: 1px solid var(--line); justify-content: space-between; overflow: hidden; }
   .controls, .controls:has(.btn-flip[hidden]) { grid-template-columns: 1fr 1fr; }
+  .list-btn { font-size: 12px; padding: 0 6px; gap: 6px; }
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
