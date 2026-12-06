@@ -22,14 +22,19 @@ function rotateScreen(v, angle) {
   return [v[0] * c + v[1] * s, -v[0] * s + v[1] * c, v[2]];
 }
 
-export function gravityFromAcceleration(a, angle) {
+function imageVector(g, angle, mirrored) {
+  const m = typeof mirrored === "function" ? !!mirrored() : !!mirrored;
+  return rotateScreen([m ? -g.x : g.x, -g.y, m ? g.z : -g.z], angle);
+}
+
+export function gravityFromAcceleration(a, angle, mirrored) {
   if (!a || !finite(a.x) || !finite(a.y) || !finite(a.z)) return null;
   const n = Math.hypot(a.x, a.y, a.z);
   if (!(n > EPS)) return null;
-  return rotateScreen([-a.x / n, a.y / n, -a.z / n], angle);
+  return imageVector({ x: -a.x / n, y: -a.y / n, z: -a.z / n }, angle, mirrored);
 }
 
-export function gravityFromOrientation(o, angle) {
+export function gravityFromOrientation(o, angle, mirrored) {
   if (!o || !finite(o.beta) || !finite(o.gamma)) return null;
   const alpha = finite(o.alpha) ? o.alpha * DEG : 0;
   const beta = o.beta * DEG;
@@ -42,10 +47,11 @@ export function gravityFromOrientation(o, angle) {
   const gz = -cb * cg;
   const n = Math.hypot(gx, gy, gz);
   if (!(n > EPS)) return null;
-  return rotateScreen([gx / n, -gy / n, gz / n], angle);
+  return imageVector({ x: gx / n, y: gy / n, z: gz / n }, angle, mirrored);
 }
 
-export function createGravitySensor() {
+export function createGravitySensor(options) {
+  const mirrored = options && options.mirrored;
   let down = null;
   let source = null;
   let mode = "live";
@@ -59,13 +65,13 @@ export function createGravitySensor() {
 
   function onMotion(e) {
     if (mode !== "live" || source === "orientation") return;
-    const v = gravityFromAcceleration(e && e.accelerationIncludingGravity, orientationAngle());
+    const v = gravityFromAcceleration(e && e.accelerationIncludingGravity, orientationAngle(), mirrored);
     if (v) blend(v, "acceleration");
   }
 
   function onOrientation(e) {
     if (mode !== "live") return;
-    const v = gravityFromOrientation(e, orientationAngle());
+    const v = gravityFromOrientation(e, orientationAngle(), mirrored);
     if (v) blend(v, "orientation");
   }
 

@@ -16,7 +16,7 @@ import { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngle
 import { createBackgroundRemover, createSegmenter, maskToUint8, maskStats, silhouetteColliders, drawSilhouette, BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL } from "./background.js";
 import { createGravitySensor, gravityFromAcceleration, gravityFromOrientation } from "./gravity.js";
 
-export const ENGINE_VERSION = "0.15.1";
+export const ENGINE_VERSION = "0.15.2";
 export const SOURCE = Object.freeze({ CAMERA: "camera", VIDEO: "video" });
 export const STATUS = Object.freeze({ LOADING_MODEL: "loading-model", OPENING_CAMERA: "opening-camera", RUNNING: "running", STOPPED: "stopped" });
 export const ENGINE_ERROR = Object.freeze(Object.assign({ MODEL_FAILED: "model-failed", DETECT_FAILED: "detect-failed", NO_VIDEO: "no-video" }, CAMERA_ERROR));
@@ -106,7 +106,7 @@ export function createPoseEngine(options) {
   const feedVideo = o.source === SOURCE.VIDEO;
   let bgInitPromise = null;
   let lastSilhouette = null;
-  const gravitySensor = o.gravitySensor || createGravitySensor();
+  const gravitySensor = o.gravitySensor || createGravitySensor({ mirrored: () => mirroredNow() });
   const background = o.background ? createBackgroundRemover(o.background) : createBackgroundRemover({ mode: BG_MODE.SEGMENTATION, enabled: true, preprocess: "off" });
 
   function cameraOptions(extra) {

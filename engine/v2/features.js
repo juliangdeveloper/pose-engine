@@ -62,6 +62,7 @@ const LIMBS = Object.freeze([
   [SEGMENT.RIGHT_SHIN, "right_knee", "right_ankle"],
 ]);
 const TORSO = Object.freeze(["left_shoulder", "right_shoulder", "left_hip", "right_hip"]);
+const TSEG_LIMBS = Object.freeze(LIMBS.filter(([name]) => name === SEGMENT.LEFT_UPPER_ARM || name === SEGMENT.LEFT_FOREARM || name === SEGMENT.RIGHT_UPPER_ARM || name === SEGMENT.RIGHT_FOREARM));
 const LINES = Object.freeze([
   [SEGMENT.SHOULDER_LINE, "left_shoulder", "right_shoulder"],
   [SEGMENT.HIP_LINE, "left_hip", "right_hip"],
@@ -257,7 +258,19 @@ export function poseFeatures(landmarks, world, options) {
     seg[SEGMENT.GRAVITY] = local(frame, down);
     visOut[SEGMENT.GRAVITY] = Math.min.apply(null, TORSO.map((n) => vis(landmarks[LANDMARK[n]])));
   }
-  return { v: FEATURES_VERSION, seg, vis: visOut, pts: preview(landmarks, !!(options && options.mirrored)) };
+  const tFrame = frame.gravity ? bodyFrame(points, cal && cal.chirality) : frame;
+  const tseg = {};
+  if (tFrame) {
+    TSEG_LIMBS.forEach(([name, a, b]) => {
+      const pa = points[LANDMARK[a]];
+      const pb = points[LANDMARK[b]];
+      if (!finite(pa) || !finite(pb)) return;
+      const d = unit(sub(pb, pa));
+      if (!d) return;
+      tseg[name] = local(tFrame, d);
+    });
+  }
+  return { v: FEATURES_VERSION, seg, vis: visOut, pts: preview(landmarks, !!(options && options.mirrored)), tseg };
 }
 
 function handPreview(landmarks, mirrored) {
@@ -498,6 +511,8 @@ export function isTPose(f, maxDeg) {
   if (!f) return false;
   const minCos = Math.cos((maxDeg || TPOSE_MAX_DEG) * DEG_TO_RAD);
   const minVis = MATCH_TOLERANCE.minVisibility;
-  return along(f, SEGMENT.LEFT_UPPER_ARM, LEFT_OUT, minCos, minVis) && along(f, SEGMENT.LEFT_FOREARM, LEFT_OUT, minCos, minVis)
-    && along(f, SEGMENT.RIGHT_UPPER_ARM, RIGHT_OUT, minCos, minVis) && along(f, SEGMENT.RIGHT_FOREARM, RIGHT_OUT, minCos, minVis);
+  const s = f.tseg || f.seg;
+  const g = { seg: s, vis: f.vis };
+  return along(g, SEGMENT.LEFT_UPPER_ARM, LEFT_OUT, minCos, minVis) && along(g, SEGMENT.LEFT_FOREARM, LEFT_OUT, minCos, minVis)
+    && along(g, SEGMENT.RIGHT_UPPER_ARM, RIGHT_OUT, minCos, minVis) && along(g, SEGMENT.RIGHT_FOREARM, RIGHT_OUT, minCos, minVis);
 }
