@@ -1,5 +1,5 @@
 export const APP_ID = "pose-engine";
-export const APP_VERSION = "0.14.0";
+export const APP_VERSION = "0.15.0";
 export const STATS_KEY = "pose-engine.stats";
 export const CAMERA_KEY = "pose-engine.camera";
 export const LENS_KEY = "pose-engine.lens";
@@ -159,6 +159,8 @@ export const TEXT = Object.freeze({
   captured: "guardada",
   captureFailed: "No se vio el cuerpo. Vuelve a hacer la pose T.",
   posePrefix: "Pose",
+  staleTag: "Recapturar",
+  staleHint: "Esta pose se capturó con una versión anterior. Vuelve a capturarla para compararla.",
   handPrefix: "Gesto",
   movePrefix: "Movimiento",
   poseType: "Pose",

@@ -1,5 +1,6 @@
 const EPS = 1e-6;
 const EMA = 0.3;
+const DEG = Math.PI / 180;
 
 function finite(v) {
   return typeof v === "number" && isFinite(v);
@@ -14,54 +15,88 @@ function orientationAngle() {
   return 0;
 }
 
+function rotateScreen(v, angle) {
+  const r = (angle || 0) * DEG;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return [v[0] * c + v[1] * s, -v[0] * s + v[1] * c, v[2]];
+}
+
 export function gravityFromAcceleration(a, angle) {
   if (!a || !finite(a.x) || !finite(a.y) || !finite(a.z)) return null;
   const n = Math.hypot(a.x, a.y, a.z);
   if (!(n > EPS)) return null;
-  const u = -a.x / n;
-  const v = a.y / n;
-  const w = -a.z / n;
-  const r = (angle || 0) * Math.PI / 180;
-  const c = Math.cos(r);
-  const s = Math.sin(r);
-  return [u * c + v * s, -u * s + v * c, w];
+  return rotateScreen([-a.x / n, a.y / n, -a.z / n], angle);
+}
+
+export function gravityFromOrientation(o, angle) {
+  if (!o || !finite(o.beta) || !finite(o.gamma)) return null;
+  const alpha = finite(o.alpha) ? o.alpha * DEG : 0;
+  const beta = o.beta * DEG;
+  const gamma = o.gamma * DEG;
+  const sa = Math.sin(alpha), ca = Math.cos(alpha);
+  const sb = Math.sin(beta), cb = Math.cos(beta);
+  const sg = Math.sin(gamma), cg = Math.cos(gamma);
+  const gx = cb * sg;
+  const gy = -sb;
+  const gz = -cb * cg;
+  const n = Math.hypot(gx, gy, gz);
+  if (!(n > EPS)) return null;
+  return rotateScreen([gx / n, -gy / n, gz / n], angle);
 }
 
 export function createGravitySensor() {
   let down = null;
+  let source = null;
   let mode = "live";
   let listening = false;
-  const supported = typeof window !== "undefined" && typeof window.DeviceMotionEvent === "function";
 
-  function blend(v) {
+  function blend(v, nextSource) {
     if (!down) down = v.slice();
     else down = [down[0] + EMA * (v[0] - down[0]), down[1] + EMA * (v[1] - down[1]), down[2] + EMA * (v[2] - down[2])];
+    source = nextSource;
   }
 
   function onMotion(e) {
-    if (mode !== "live") return;
+    if (mode !== "live" || source === "orientation") return;
     const v = gravityFromAcceleration(e && e.accelerationIncludingGravity, orientationAngle());
-    if (v) blend(v);
+    if (v) blend(v, "acceleration");
+  }
+
+  function onOrientation(e) {
+    if (mode !== "live") return;
+    const v = gravityFromOrientation(e, orientationAngle());
+    if (v) blend(v, "orientation");
   }
 
   function start() {
-    if (mode !== "live" || listening || !supported) return;
-    window.addEventListener("devicemotion", onMotion);
+    if (mode !== "live" || listening) return;
+    if (typeof window === "undefined") return;
+    if (typeof window.DeviceMotionEvent === "function") window.addEventListener("devicemotion", onMotion);
+    if (typeof window.DeviceOrientationEvent === "function") window.addEventListener("deviceorientation", onOrientation);
     listening = true;
   }
 
   function stop() {
-    if (listening) {
+    if (listening && typeof window !== "undefined") {
       window.removeEventListener("devicemotion", onMotion);
+      window.removeEventListener("deviceorientation", onOrientation);
       listening = false;
     }
     down = null;
+    source = null;
   }
 
   async function request() {
-    if (!supported) return "unavailable";
+    if (typeof window === "undefined") return "unavailable";
+    const hasMotion = typeof window.DeviceMotionEvent === "function";
+    const hasOrientation = typeof window.DeviceOrientationEvent === "function";
+    if (!hasMotion && !hasOrientation) return "unavailable";
     try {
-      if (typeof window.DeviceMotionEvent.requestPermission === "function") {
+      if (hasOrientation && typeof window.DeviceOrientationEvent.requestPermission === "function") {
+        const r = await window.DeviceOrientationEvent.requestPermission();
+        if (r !== "granted") return "denied";
+      } else if (hasMotion && typeof window.DeviceMotionEvent.requestPermission === "function") {
         const r = await window.DeviceMotionEvent.requestPermission();
         if (r !== "granted") return "denied";
       }
@@ -77,15 +112,18 @@ export function createGravitySensor() {
     if (Array.isArray(v) && v.length === 3 && v.every(finite)) {
       mode = "static";
       down = v.slice();
+      source = "static";
     } else {
       mode = "off";
       down = null;
+      source = null;
     }
   }
 
   function clearGravity() {
     mode = "live";
     down = null;
+    source = null;
     start();
   }
 
@@ -99,6 +137,7 @@ export function createGravitySensor() {
     clearGravity,
     down: () => (down ? down.slice() : null),
     available: () => !!down,
+    source: () => source,
     mode: () => mode,
   };
 }

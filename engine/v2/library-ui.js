@@ -1,4 +1,5 @@
 import { mountReset } from "./reset-ui.js";
+import { isStaleFeatures } from "./features.js";
 
 const TAB = Object.freeze({ POSES: "poses", GESTURES: "gestures", MOVES: "moves" });
 const VIEW = Object.freeze({ POSES: "poses", GESTURES: "gestures", MOVES: "moves", POSE: "pose", GESTURE: "gesture", MOVE: "move", IMPORT: "import" });
@@ -228,7 +229,9 @@ export function mountLibrary(host, options) {
       thumb.setAttribute("aria-hidden", "true");
       if (typeof o.drawThumb === "function") o.drawThumb(thumb, p.pts, THUMB_PX);
       const body = el("span", "item-body");
-      body.append(el("span", "item-name", p.name), el("span", "item-sub", p.description || texts.noDescription));
+      body.append(el("span", "item-name", p.name));
+      if (isStaleFeatures(p)) body.append(el("span", "stale-tag", texts.staleTag || "Recapturar"));
+      body.append(el("span", "item-sub", p.description || texts.noDescription));
       b.append(thumb, body, chevron());
       li.append(b);
       list.append(li);
@@ -247,6 +250,11 @@ export function mountLibrary(host, options) {
         const b = button("item", undefined, () => openMove(m.id));
         const body = el("span", "item-body");
         body.append(el("span", "item-name", m.name));
+        const staleMove = m.stale || m.sequence.some((id) => {
+          const q = lib.poses.find((x) => x.id === id);
+          return q && isStaleFeatures(q);
+        });
+        if (staleMove) body.append(el("span", "stale-tag", texts.staleTag || "Recapturar"));
         b.append(body, chevron());
         li.append(b);
         list.append(li);

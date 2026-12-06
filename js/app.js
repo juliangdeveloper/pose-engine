@@ -1,8 +1,8 @@
-import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration, validHandCalibration } from "../engine/v2/index.js?v=0.14.0";
-import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.14.0";
-import { mountCapture } from "../engine/v2/capture-ui.js?v=0.14.0";
-import { mountLibrary } from "../engine/v2/library-ui.js?v=0.14.0";
-import { mountHands } from "../engine/v2/hands-ui.js?v=0.14.0";
+import { createPoseEngine, SOURCE, STATUS, FACING, LENS, CAPTURE_STATE, CAPTURE_RESULT, CALIBRATION_RESULT, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, HAND_BONES, POSE_EVENT, gradeFor, normalizeSequence, validCalibration, validHandCalibration, isStaleFeatures } from "../engine/v2/index.js?v=0.15.0";
+import { createPoseOverlay } from "../engine/v2/overlay-ui.js?v=0.15.0";
+import { mountCapture } from "../engine/v2/capture-ui.js?v=0.15.0";
+import { mountLibrary } from "../engine/v2/library-ui.js?v=0.15.0";
+import { mountHands } from "../engine/v2/hands-ui.js?v=0.15.0";
 import { mountSessions } from "./sessions-ui.js";
 import { loadSessions, saveSessions, startSession, sessionEntry, sessionDurationMs, formatClock, formatDateTime, formatDuration } from "./sessions.js";
 import {
@@ -38,7 +38,7 @@ const ui = {
   calibrate: $("btn-calibrate"), calibrateHand: $("btn-calibrate-hand"), videoBtn: $("btn-video"), videoFile: $("video-file"),
   videoBar: $("video-bar"), videoPlay: $("btn-play"), videoTrack: $("video-track"), videoProgress: $("video-progress"), videoMarkers: $("video-markers"), videoTime: $("video-time"), videoInfo: $("video-info"),
   stageHud: $("stage-hud"), stageReps: $("stage-reps-value"), stageRepsLabel: $("stage-reps-label"), stageTrack: $("stage-track-fill"),
-  stageAlert: $("stage-alert"), stageFlash: $("stage-flash"), detail: $("btn-detail"),
+  stageAlert: $("stage-alert"), stageFlash: $("stage-flash"), detail: $("btn-detail"), proxList: $("prox-list"),
 };
 
 function readKey(key, allowed, fallback) {
@@ -83,6 +83,7 @@ let flashTimer = 0;
 let modelRaf = 0;
 const prevSteps = {};
 const prevCounts = {};
+let proxCache = [];
 
 function poseById(id) {
   return library.poses.find((p) => p.id === id) || null;
@@ -114,6 +115,7 @@ const overlay = createPoseOverlay({
   alertEl: ui.stageAlert,
   getPoseById: poseById,
   getTargetPoseId: ghostTarget,
+  getCalibration: () => engine.getCalibration(),
   isCalibrating: () => engine.calibrating(),
   isDetail: () => detailOn,
   style: "shadow",
@@ -296,10 +298,14 @@ function showMessage(text, hint) {
   ui.msgText.textContent = text;
   ui.msgHint.textContent = hint || "";
   ui.msg.hidden = false;
+  ui.detail.hidden = true;
+  handsUI.element.hidden = true;
 }
 
 function hideMessage() {
   ui.msg.hidden = true;
+  ui.detail.hidden = false;
+  handsUI.element.hidden = false;
 }
 
 function flashStage(kind) {
@@ -344,6 +350,44 @@ function renderSeq(move) {
     else if (i < move.step) li.dataset.state = "done";
     return li;
   }));
+}
+
+function renderProx(frame) {
+  const el = ui.proxList;
+  if (!el) return;
+  const items = running && frame && !engine.capturing() && !engine.calibrating()
+    ? library.poses.filter((p) => !isStaleFeatures(p))
+    : [];
+  if (!items.length) {
+    if (!el.hidden || proxCache.length) {
+      el.hidden = true;
+      el.replaceChildren();
+      proxCache = [];
+    }
+    return;
+  }
+  el.hidden = false;
+  const changed = proxCache.length !== items.length || items.some((p, i) => !proxCache[i] || proxCache[i].id !== p.id);
+  if (changed) {
+    el.replaceChildren(...items.map((p) => {
+      const row = document.createElement("div");
+      row.className = "prox-row";
+      const name = document.createElement("span");
+      name.className = "prox-name";
+      name.textContent = p.name;
+      const value = document.createElement("span");
+      value.className = "prox-pct";
+      row.append(name, value);
+      return row;
+    }));
+    proxCache = items.slice();
+  }
+  items.forEach((p, i) => {
+    const row = el.children[i];
+    const v = frame.proximity ? frame.proximity[p.id] : null;
+    row.dataset.state = frame.active && frame.active.id === p.id ? "on" : "off";
+    row.lastChild.textContent = pct(typeof v === "number" && isFinite(v) ? v : 0);
+  });
 }
 
 function renderHud(frame) {
@@ -448,6 +492,7 @@ function renderHud(frame) {
   ui.meterHand.dataset.state = handState;
   ui.poseBlockHand.dataset.active = handState;
   ui.poseTagHand.dataset.state = handState;
+  renderProx(frame);
 }
 
 function readCalibrations() {

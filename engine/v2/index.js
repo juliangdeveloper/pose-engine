@@ -1,6 +1,6 @@
 import { LANDMARK, LANDMARK_COUNT, CONNECTIONS } from "./landmarks.js";
 import { createLandmarkSmoother, createOneEuroFilter, createVisibilityHold, SMOOTHING_DEFAULTS, HOLD_DEFAULTS } from "./smoothing.js";
-import { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isTPose, isHandFeature, bodyFrame, SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION } from "./features.js";
+import { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION } from "./features.js";
 import { gradeFor, GRADE, GRADE_LABEL, GRADE_EXCELENTE_MIN, GRADE_BIEN_MIN } from "./grading.js";
 import { createPoseMatcher, MATCH_DEFAULTS } from "./matcher.js";
 import { createMovementTracker, normalizeSequence, MIN_SEQUENCE } from "./movements.js";
@@ -14,9 +14,9 @@ import { createHandLandmarker, createDistanceGate, bodyScale, wristCrop, remapHa
 import { openCamera, closeCamera, retuneLens, readCameraState, emptyCameraState, FACING, LENS, CAMERA_ERROR, CameraError, CAMERA_RELEASE_MS } from "./camera.js";
 import { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngles, angleWithin, drawAngleArcs, segmentForConnection, segmentSpeeds, speedStyle, velocityStyles, drawVelocitySkeleton, drawHandSkeleton, depthIndicators, drawDepthIndicators, coincidenceFromMapped, coincidenceFromBad, drawMatchJoints, drawMatchPercent, buildDetail } from "./overlay.js";
 import { createBackgroundRemover, createSegmenter, maskToUint8, maskStats, silhouetteColliders, drawSilhouette, BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL } from "./background.js";
-import { createGravitySensor, gravityFromAcceleration } from "./gravity.js";
+import { createGravitySensor, gravityFromAcceleration, gravityFromOrientation } from "./gravity.js";
 
-export const ENGINE_VERSION = "0.14.0";
+export const ENGINE_VERSION = "0.15.0";
 export const SOURCE = Object.freeze({ CAMERA: "camera", VIDEO: "video" });
 export const STATUS = Object.freeze({ LOADING_MODEL: "loading-model", OPENING_CAMERA: "opening-camera", RUNNING: "running", STOPPED: "stopped" });
 export const ENGINE_ERROR = Object.freeze(Object.assign({ MODEL_FAILED: "model-failed", DETECT_FAILED: "detect-failed", NO_VIDEO: "no-video" }, CAMERA_ERROR));
@@ -29,12 +29,12 @@ export { LANDMARK, LANDMARK_COUNT, CONNECTIONS, SMOOTHING_DEFAULTS, HOLD_DEFAULT
 export { SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, MATCH_DEFAULTS, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION, MIN_SEQUENCE };
 export { GRADE, GRADE_LABEL, GRADE_EXCELENTE_MIN, GRADE_BIEN_MIN, CAPTURE_STATE, CAPTURE_RESULT, CAPTURE_KIND, CAPTURE_DEFAULTS };
 export { CALIBRATION_STATE, CALIBRATION_RESULT, CALIBRATION_DEFAULTS, CALIBRATION_VERSION, BODY_PART, HAND_MISSING, HAND_CALIBRATION_DEFAULTS };
-export { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isTPose, isHandFeature, bodyFrame, gradeFor, normalizeSequence };
+export { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, gradeFor, normalizeSequence };
 export { createCalibrationFlow, createHandCalibrationFlow, computeCalibration, computeHandCalibration, validCalibration, validHandCalibration, missingParts, videoFallbackCalibration };
 export { createZCorrector };
 export { createPoseMatcher, createMovementTracker, createCaptureFlow, createMediaPipeDetector, createOneEuroFilter, createLandmarkSmoother, createVisibilityHold, createDepthEstimator, createMotionTracker };
 export { HAND_MODEL, HAND_STATE, HAND_DEFAULTS, bodyScale, wristCrop, remapHandLandmarks, createHandLandmarker, createDistanceGate };
-export { createGravitySensor, gravityFromAcceleration };
+export { createGravitySensor, gravityFromAcceleration, gravityFromOrientation };
 export { BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL, createSegmenter, createBackgroundRemover, maskToUint8, maskStats, silhouetteColliders, drawSilhouette };
 export { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngles, angleWithin, drawAngleArcs, segmentForConnection, segmentSpeeds, speedStyle, velocityStyles, drawVelocitySkeleton, drawHandSkeleton, depthIndicators, drawDepthIndicators, coincidenceFromMapped, coincidenceFromBad, drawMatchJoints, drawMatchPercent, buildDetail };
 
@@ -153,12 +153,30 @@ export function createPoseEngine(options) {
     return err;
   }
 
+  function effectiveGravity() {
+    const live = gravitySensor.down();
+    if (live) return live;
+    return calibration && Array.isArray(calibration.down) && calibration.down.length === 3 ? calibration.down : null;
+  }
+
+  function syncMovements() {
+    movements.forEach((m) => {
+      m.stale = (Array.isArray(m.sequence) ? m.sequence : []).some((id) => {
+        const p = poses.find((q) => q.id === id);
+        return p && p.stale;
+      });
+    });
+    tracker.setMovements(movements.filter((m) => !m.stale), poses.filter((p) => !p.stale).map((p) => p.id));
+  }
+
   function setPoses(list) {
     poses = (Array.isArray(list) ? list : []).filter((p) => p && typeof p.id === "string" && p.seg && typeof p.seg === "object").map(upgradeFeatures);
-    bodyMatcher.setPoses(poses.filter((p) => p.kind !== CAPTURE_KIND.HAND));
-    handMatcher.setPoses(poses.filter((p) => p.kind === CAPTURE_KIND.HAND));
-    tracker.setMovements(movements, poses.map((p) => p.id));
-    hasHands = poses.some((p) => p.kind === CAPTURE_KIND.HAND);
+    poses.forEach((p) => { p.stale = isStaleFeatures(p); });
+    const fresh = poses.filter((p) => !p.stale);
+    bodyMatcher.setPoses(fresh.filter((p) => p.kind !== CAPTURE_KIND.HAND));
+    handMatcher.setPoses(fresh.filter((p) => p.kind === CAPTURE_KIND.HAND));
+    syncMovements();
+    hasHands = fresh.some((p) => p.kind === CAPTURE_KIND.HAND);
     if (hasHands && !landmarker) loadLandmarker();
     if (!hasHands) {
       gate.reset();
@@ -171,7 +189,7 @@ export function createPoseEngine(options) {
 
   function setMovements(list) {
     movements = (Array.isArray(list) ? list : []).filter((m) => m && typeof m.id === "string");
-    tracker.setMovements(movements, poses.map((p) => p.id));
+    syncMovements();
     return movements.length;
   }
 
@@ -304,8 +322,9 @@ export function createPoseEngine(options) {
         world = depth.apply(landmarks, world, calibration, aspect);
       }
     }
-    const features = landmarks ? poseFeatures(landmarks, world, { mirrored, calibration, corrected, gravity: gravitySensor.down() }) : null;
-    const body = world ? bodyFrame(world, calibration && calibration.chirality) : null;
+    const gravityNow = effectiveGravity();
+    const features = landmarks ? poseFeatures(landmarks, world, { mirrored, calibration, corrected, gravity: gravityNow }) : null;
+    const body = world ? bodyFrame(world, calibration && calibration.chirality, gravityNow) : null;
     const motion = motionTracker.update(world, body, t);
     if ((source === SOURCE.VIDEO || feedVideo) && !videoCalDone && landmarks && rawWorld) {
       videoCalFrames.push({ landmarks, world: rawWorld });
@@ -363,7 +382,7 @@ export function createPoseEngine(options) {
     });
     const detectMs = performance.now() - t0;
     lastFrame = {
-      t, width, height, source, delegate, fps, mirrored, detectMs, landmarks, worldLandmarks: world, features, handFeatures: handFeaturesCache, handLandmarks: handLandmarksCache, motion,
+      t, width, height, source, delegate, fps, mirrored, detectMs, landmarks, worldLandmarks: world, features, handFeatures: handFeaturesCache, handLandmarks: handLandmarksCache, motion, gravity: gravityNow,
       tpose: isTPose(features), proximity, best, active, bodyActive: bodyMatch.active, handActive: handMatch.active, bodyBest: bodyMatch.best, handBest: handMatch.best,
       movements: tracker.snapshot(), capture: cap.snapshot, calibration: cal.snapshot, calibrated: !!calibration, hands, silhouette: lastSilhouette,
     };
@@ -608,7 +627,7 @@ export function createPoseEngine(options) {
       running, source, delegate, facingMode: facing, fps, zoom, lens, capabilities, deviceId: videoDeviceId(stream),
       poses: poses.length, movements: tracker.snapshot(), active: bodyMatcher.active() || handMatcher.active(), bodyActive: bodyMatcher.active(), handActive: handMatcher.active(), capturing: capture.active(),
       calibrating: calibrator.active(), calibration, hands: getHands(), handCalibrating: handCalibrator.active(), handCalibrated: !!handCalibration,
-      gravity: gravitySensor.down(), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
+      gravity: effectiveGravity(), gravitySource: gravitySensor.source() || (calibration && calibration.down ? "calibration" : null), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
     };
   }
 
@@ -630,7 +649,7 @@ export function createPoseEngine(options) {
   }
 
   function getGravity() {
-    return gravitySensor.down();
+    return effectiveGravity();
   }
 
   function getBackground() {

@@ -1,5 +1,5 @@
 import { CONNECTIONS, LANDMARK } from "./landmarks.js";
-import { PREVIEW_JOINTS, HAND_BONES } from "./features.js";
+import { PREVIEW_JOINTS, HAND_BONES, reconstructPose, isStaleFeatures } from "./features.js";
 import { jointAngles, targetJointAngles, angleWithin, drawAngleArcs, drawVelocitySkeleton, drawHandSkeleton, depthIndicators, drawDepthIndicators, coincidenceFromBad, drawMatchJoints, drawMatchPercent } from "./overlay.js";
 import { drawSilhouette } from "./background.js";
 
@@ -448,8 +448,10 @@ export function createPoseOverlay(options) {
     const id = o.getTargetPoseId ? o.getTargetPoseId(frame) : null;
     if (!id) return null;
     const pose = o.getPoseById ? o.getPoseById(id) : null;
-    if (!pose) return null;
-    const mapped = ghostMapped(pose.pts, frame.landmarks, frame.mirrored);
+    if (!pose || isStaleFeatures(pose)) return null;
+    const cal = o.getCalibration ? o.getCalibration() : null;
+    const aspect = frame.width && frame.height ? frame.width / frame.height : 1;
+    const mapped = reconstructPose(pose, frame.worldLandmarks, frame.landmarks, cal, frame.gravity, aspect);
     if (!mapped) return null;
     const h = Math.max(box.h, 1);
     const tol = GHOST_TOL_RATIO * h;

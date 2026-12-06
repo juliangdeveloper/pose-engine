@@ -2,7 +2,7 @@ import { LANDMARK } from "./landmarks.js";
 import { bodyFrame, isTPose, LIMB_SEGMENTS, MATCH_TOLERANCE } from "./features.js";
 import { poseHandMeasure, footMeasure, computeHandCalibration, validHandCalibration, fingerExtension, HAND_CALIBRATION_DEFAULTS } from "./zcorrect.js";
 
-export const CALIBRATION_VERSION = 2;
+export const CALIBRATION_VERSION = 3;
 export const CALIBRATION_STATE = Object.freeze({ IDLE: "idle", WAITING: "waiting", HOLDING: "holding" });
 export const CALIBRATION_RESULT = Object.freeze({ CALIBRATED: "calibrated" });
 export const CALIBRATION_DEFAULTS = Object.freeze({ holdMs: 1500, maxMotion: 0.11, minNoseDepth: 0.02 });
@@ -43,6 +43,15 @@ function mid(points, ids) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z || 0) + (b.z || 0)) / 2 };
 }
 
+function sub(a, b) {
+  return { x: a.x - b.x, y: a.y - b.y, z: (a.z || 0) - (b.z || 0) };
+}
+
+function unit(a) {
+  const n = Math.hypot(a.x, a.y, a.z || 0);
+  return n > EPS ? { x: a.x / n, y: a.y / n, z: (a.z || 0) / n } : null;
+}
+
 function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
 }
@@ -80,13 +89,22 @@ export function computeCalibration(samples, options) {
   if (!frames.length) return null;
   let dx = 0, dy = 0, dz = 0, nose = 0, noseN = 0;
   frames.forEach((s) => {
-    const frame = bodyFrame(s.world);
-    if (!frame) return;
-    dx -= frame.up.x; dy -= frame.up.y; dz -= frame.up.z;
+    const ms = mid(s.world, SHOULDERS);
+    const mh = mid(s.world, HIPS);
+    const parts = [sub(mh, ms)];
+    const ankles = [s.world[LANDMARK.left_ankle], s.world[LANDMARK.right_ankle]].filter(finite);
+    if (ankles.length) {
+      parts.push(sub({ x: ankles.reduce((a, p) => a + p.x, 0) / ankles.length, y: ankles.reduce((a, p) => a + p.y, 0) / ankles.length, z: ankles.reduce((a, p) => a + (p.z || 0), 0) / ankles.length }, mh));
+    }
+    parts.forEach((v) => {
+      const u = unit(v);
+      if (u) { dx += u.x; dy += u.y; dz += u.z; }
+    });
     const n = s.world[LANDMARK.nose];
     if (finite(n) && (s.landmarks[LANDMARK.nose].visibility === undefined || s.landmarks[LANDMARK.nose].visibility >= minVis)) {
       const m = mid(s.world, SHOULDERS);
-      nose += (n.x - m.x) * frame.forward.x + (n.y - m.y) * frame.forward.y + ((n.z || 0) - m.z) * frame.forward.z;
+      const frame = bodyFrame(s.world);
+      if (frame) nose += (n.x - m.x) * frame.forward.x + (n.y - m.y) * frame.forward.y + ((n.z || 0) - m.z) * frame.forward.z;
       noseN++;
     }
   });
@@ -118,11 +136,11 @@ export function computeCalibration(samples, options) {
     const ratios = list.map((x) => (x.t > EPS ? x.v / x.t : NaN)).filter(isFinite);
     return ratios.length ? round(median(ratios)) : 0;
   };
-  const shoulderWidth = ratioOf(frames.map((s) => ({ v: imgDist(s.landmarks[SHOULDERS[0]], s.landmarks[SHOULDERS[1]], aspect), t: torsoOf(s) })));
-  const hipWidth = ratioOf(frames.map((s) => ({ v: imgDist(s.landmarks[HIPS[0]], s.landmarks[HIPS[1]], aspect), t: torsoOf(s) })));
+  const shoulderWidth = ratioOf(frames.map((s) => ({ v: pointDist(s.world[SHOULDERS[0]], s.world[SHOULDERS[1]]), t: torsoWorldOf(s) })));
+  const hipWidth = ratioOf(frames.map((s) => ({ v: pointDist(s.world[HIPS[0]], s.world[HIPS[1]]), t: torsoWorldOf(s) })));
   const body = { shoulderWidth, hipWidth, torso: 1 };
   const measureScale = (s) => {
-    const t2 = torsoOf(s);
+    const t2 = torsoWorldOf(s);
     return t2 > EPS ? 1 / t2 : 0;
   };
   const handSize = {};
@@ -130,12 +148,12 @@ export function computeCalibration(samples, options) {
   ["left", "right"].forEach((side) => {
     const hs = frames.map((s) => {
       const k = measureScale(s);
-      const m = poseHandMeasure(s.landmarks, side, aspect);
+      const m = poseHandMeasure(s.world, side, 1);
       return k > 0 && m > 0 ? m * k : NaN;
     }).filter(isFinite);
     const fs = frames.map((s) => {
       const k = measureScale(s);
-      const m = footMeasure(s.landmarks, side, aspect);
+      const m = footMeasure(s.world, side, 1);
       return k > 0 && m > 0 ? m * k : NaN;
     }).filter(isFinite);
     const h = median(hs);

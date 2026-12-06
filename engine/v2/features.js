@@ -1,6 +1,6 @@
 import { LANDMARK, scalePointsAround } from "./landmarks.js";
 
-export const FEATURES_VERSION = 3;
+export const FEATURES_VERSION = 4;
 export const SEGMENT = Object.freeze({
   LEFT_UPPER_ARM: "leftUpperArm",
   LEFT_FOREARM: "leftForearm",
@@ -12,6 +12,7 @@ export const SEGMENT = Object.freeze({
   RIGHT_SHIN: "rightShin",
   SHOULDER_LINE: "shoulderLine",
   HIP_LINE: "hipLine",
+  TORSO: "torso",
   GRAVITY: "gravity",
   PALM_INDEX: "palmIndex",
   PALM_MIDDLE: "palmMiddle",
@@ -148,30 +149,34 @@ function vec(a) {
   return Array.isArray(a) && a.length === 3 && a.every(isFinite) ? unit({ x: a[0], y: a[1], z: a[2] }) : null;
 }
 
-export function upgradeFeatures(f) {
-  if (!f || !f.seg || typeof f.seg !== "object") return f;
-  if (typeof f.v === "number" && f.v >= FEATURES_VERSION) return f;
-  if (typeof f.v === "number" && f.v === 2) return Object.assign({}, f, { v: FEATURES_VERSION });
-  const seg = {};
-  Object.keys(f.seg).forEach((name) => {
-    const d = f.seg[name];
-    seg[name] = Array.isArray(d) && d.length === 3 ? [d[0], d[1], d[2] === 0 ? 0 : -d[2]] : d;
-  });
-  return Object.assign({}, f, { v: FEATURES_VERSION, seg });
+export function isStaleFeatures(f) {
+  return !f || typeof f.v !== "number" || f.v < FEATURES_VERSION;
 }
 
-export function bodyFrame(points, chirality) {
+export function upgradeFeatures(f) {
+  return f;
+}
+
+function gravityVector(g) {
+  if (Array.isArray(g) && g.length === 3 && g.every(isFinite)) return unit({ x: g[0], y: g[1], z: g[2] });
+  if (g && isFinite(g.x) && isFinite(g.y) && isFinite(g.z)) return unit({ x: g.x, y: g.y, z: g.z });
+  return null;
+}
+
+export function bodyFrame(points, chirality, gravityDown) {
   if (!points || !TORSO.every((n) => finite(points[LANDMARK[n]]))) return null;
   const p = (n) => Object.assign({ z: 0 }, points[LANDMARK[n]]);
   const midShoulder = scale(add(p("left_shoulder"), p("right_shoulder")), 0.5);
   const midHip = scale(add(p("left_hip"), p("right_hip")), 0.5);
-  const up = unit(sub(midShoulder, midHip));
   const across = unit(add(sub(p("right_shoulder"), p("left_shoulder")), sub(p("right_hip"), p("left_hip"))));
-  if (!up || !across) return null;
+  if (!across) return null;
+  const down = gravityVector(gravityDown);
+  const up = down ? unit(scale(down, -1)) : unit(sub(midShoulder, midHip));
+  if (!up) return null;
   const right = unit(sub(across, scale(up, dot(across, up))));
   if (!right) return null;
   const forward = cross(up, right);
-  return { up, right, forward: chirality < 0 ? scale(forward, -1) : forward };
+  return { up, right, forward: chirality < 0 ? scale(forward, -1) : forward, gravity: !!down };
 }
 
 function local(frame, d) {
@@ -179,11 +184,22 @@ function local(frame, d) {
 }
 
 function normalizeToCalibration(points, cal) {
-  const torso = cal && cal.body && cal.body.torso;
-  if (!(torso > 0) || !TORSO.every((n) => finite(points[LANDMARK[n]]))) return points;
+  const body = cal && cal.body;
+  if (!body || !TORSO.every((n) => finite(points[LANDMARK[n]]))) return points;
   const P = (n) => points[LANDMARK[n]];
-  const midShoulder = scale(add(P("left_shoulder"), P("right_shoulder")), 0.5);
   const midHip = scale(add(P("left_hip"), P("right_hip")), 0.5);
+  const shoulderNow = dist(P("left_shoulder"), P("right_shoulder"));
+  const hipNow = dist(P("left_hip"), P("right_hip"));
+  const scales = [];
+  if (body.shoulderWidth > 0 && shoulderNow > EPS) scales.push(body.shoulderWidth / shoulderNow);
+  if (body.hipWidth > 0 && hipNow > EPS) scales.push(body.hipWidth / hipNow);
+  if (scales.length) {
+    const f = scales.reduce((a, b) => a + b, 0) / scales.length;
+    return f > 0 && isFinite(f) ? scalePointsAround(points, f, midHip) : points;
+  }
+  const torso = body.torso;
+  if (!(torso > 0)) return points;
+  const midShoulder = scale(add(P("left_shoulder"), P("right_shoulder")), 0.5);
   const current = dist(midShoulder, midHip);
   if (!(current > EPS)) return points;
   return scalePointsAround(points, torso / current, midHip);
@@ -212,7 +228,7 @@ export function poseFeatures(landmarks, world, options) {
   const metric = hasWorld(world);
   const cal = options && options.calibration;
   const points = metric ? (options && options.corrected ? world : normalizeToCalibration(world, cal)) : landmarks;
-  const frame = bodyFrame(points, cal && cal.chirality);
+  const frame = bodyFrame(points, cal && cal.chirality, options && options.gravity);
   if (!frame) return null;
   const seg = {};
   const visOut = {};
@@ -225,6 +241,17 @@ export function poseFeatures(landmarks, world, options) {
     seg[name] = local(frame, d);
     visOut[name] = Math.min(vis(landmarks[LANDMARK[a]]), vis(landmarks[LANDMARK[b]]));
   });
+  if (frame.gravity) {
+    const pa = points[LANDMARK.left_hip];
+    const pb = points[LANDMARK.left_shoulder];
+    const pc = points[LANDMARK.right_shoulder];
+    const pd = points[LANDMARK.right_hip];
+    const d = unit(sub(scale(add(pb, pc), 0.5), scale(add(pa, pd), 0.5)));
+    if (d) {
+      seg[SEGMENT.TORSO] = local(frame, d);
+      visOut[SEGMENT.TORSO] = Math.min(vis(landmarks[LANDMARK.left_hip]), vis(landmarks[LANDMARK.right_hip]), vis(landmarks[LANDMARK.left_shoulder]), vis(landmarks[LANDMARK.right_shoulder]));
+    }
+  }
   const down = vec(options && options.gravity);
   if (down) {
     seg[SEGMENT.GRAVITY] = local(frame, down);
@@ -347,7 +374,8 @@ function compareTerms(current, target, tol) {
   let sum = 0, weight = 0, shared = 0, wanted = 0;
   SEGMENT_NAMES.forEach((name) => {
     const currentOk = usableSegment(current, name, tol.minVisibility);
-    if (name === SEGMENT.GRAVITY && (!currentOk || !usableSegment(target, name, tol.minVisibility))) return;
+    const paired = name === SEGMENT.GRAVITY || name === SEGMENT.TORSO;
+    if (paired && (!currentOk || !usableSegment(target, name, tol.minVisibility))) return;
     if (!usableSegment(target, name, tol.minVisibility)) return;
     wanted++;
     if (!currentOk) return;
@@ -380,6 +408,88 @@ function along(f, name, dir, minCos, minVis) {
   if (!usableSegment(f, name, minVis)) return false;
   const d = f.seg[name];
   return d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2] >= minCos;
+}
+
+export function reconstructPose(pose, world, landmarks, cal, gravity, aspect) {
+  if (!pose || !pose.seg || !world || !cal || !cal.len || !cal.body) return null;
+  const frame = bodyFrame(world, cal.chirality, gravity);
+  if (!frame) return null;
+  const seg = pose.seg;
+  const vecOf = (name) => {
+    const d = seg[name];
+    return Array.isArray(d) && d.length === 3 && d.every(isFinite) ? { x: d[0], y: d[1], z: d[2] } : null;
+  };
+  const lenOf = (name) => (cal.len[name] > 0 ? cal.len[name] : 0);
+  const hipW = cal.body.hipWidth > 0 ? cal.body.hipWidth : 0;
+  const shoulderW = cal.body.shoulderWidth > 0 ? cal.body.shoulderWidth : 0;
+  const hipDir = vecOf(SEGMENT.HIP_LINE) || { x: 1, y: 0, z: 0 };
+  const shoulderDir = vecOf(SEGMENT.SHOULDER_LINE) || { x: 1, y: 0, z: 0 };
+  const torsoDir = vecOf(SEGMENT.TORSO) || { x: 0, y: 1, z: 0 };
+  const P = {};
+  P.nose = null;
+  P.left_hip = scale(hipDir, -hipW / 2);
+  P.right_hip = scale(hipDir, hipW / 2);
+  P.left_shoulder = add(torsoDir, scale(shoulderDir, -shoulderW / 2));
+  P.right_shoulder = add(torsoDir, scale(shoulderDir, shoulderW / 2));
+  const limb = (base, dirName, lenName) => {
+    const d = vecOf(dirName);
+    const L = lenOf(lenName);
+    if (!P[base] || !d || !(L > 0)) return null;
+    return add(P[base], scale(d, L));
+  };
+  P.left_elbow = limb("left_shoulder", SEGMENT.LEFT_UPPER_ARM, "leftUpperArm");
+  P.left_wrist = P.left_elbow ? limb("left_elbow", SEGMENT.LEFT_FOREARM, "leftForearm") : null;
+  P.right_elbow = limb("right_shoulder", SEGMENT.RIGHT_UPPER_ARM, "rightUpperArm");
+  P.right_wrist = P.right_elbow ? limb("right_elbow", SEGMENT.RIGHT_FOREARM, "rightForearm") : null;
+  P.left_knee = limb("left_hip", SEGMENT.LEFT_THIGH, "leftThigh");
+  P.left_ankle = P.left_knee ? limb("left_knee", SEGMENT.LEFT_SHIN, "leftShin") : null;
+  P.right_knee = limb("right_hip", SEGMENT.RIGHT_THIGH, "rightThigh");
+  P.right_ankle = P.right_knee ? limb("right_knee", SEGMENT.RIGHT_SHIN, "rightShin") : null;
+  const live = (n) => (world[LANDMARK[n]] && finite(world[LANDMARK[n]]) ? world[LANDMARK[n]] : null);
+  const ls = live("left_shoulder");
+  const rs = live("right_shoulder");
+  const lh = live("left_hip");
+  const rh = live("right_hip");
+  const nose = live("nose");
+  let torsoNow = 0;
+  if (ls && rs && lh && rh) torsoNow = dist(scale(add(ls, rs), 0.5), scale(add(lh, rh), 0.5));
+  if (ls && rs && (lh || rh) && nose && torsoNow > EPS) {
+    const midShoulder = scale(add(ls, rs), 0.5);
+    const off = sub(nose, midShoulder);
+    const q = [dot(off, frame.right) / torsoNow, dot(off, frame.up) / torsoNow, dot(off, frame.forward) / torsoNow];
+    P.nose = { x: torsoDir.x + q[0], y: torsoDir.y + q[1], z: torsoDir.z + q[2] };
+  }
+  const aspectK = aspect && aspect > 0 ? aspect : 1;
+  const scales = [];
+  if (cal.body.shoulderWidth > 0 && landmarks) {
+    const la = landmarks[LANDMARK.left_shoulder];
+    const lb = landmarks[LANDMARK.right_shoulder];
+    if (finite(la) && finite(lb)) {
+      const i = Math.hypot((la.x - lb.x) * aspectK, la.y - lb.y);
+      if (i > EPS) scales.push(i / cal.body.shoulderWidth);
+    }
+  }
+  if (cal.body.hipWidth > 0 && landmarks) {
+    const la = landmarks[LANDMARK.left_hip];
+    const lb = landmarks[LANDMARK.right_hip];
+    if (finite(la) && finite(lb)) {
+      const i = Math.hypot((la.x - lb.x) * aspectK, la.y - lb.y);
+      if (i > EPS) scales.push(i / cal.body.hipWidth);
+    }
+  }
+  if (!scales.length) return null;
+  const s = scales.reduce((a, b) => a + b, 0) / scales.length;
+  const hipA = landmarks && landmarks[LANDMARK.left_hip];
+  const hipB = landmarks && landmarks[LANDMARK.right_hip];
+  if (!finite(hipA) || !finite(hipB)) return null;
+  const ox = (hipA.x + hipB.x) / 2;
+  const oy = (hipA.y + hipB.y) / 2;
+  return PREVIEW_JOINTS.map((name) => {
+    const v = P[name];
+    if (!v) return null;
+    const d = add(add(scale(frame.right, v.x), scale(frame.up, v.y)), scale(frame.forward, v.z));
+    return { x: ox + (d.x * s) / aspectK, y: oy + d.y * s };
+  });
 }
 
 export function isTPose(f, maxDeg) {

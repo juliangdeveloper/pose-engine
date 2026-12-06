@@ -217,9 +217,18 @@ export function createZCorrector(options) {
     const k = typeof aspect === "number" && aspect > 0 ? aspect : 1;
     const Lm = (n) => landmarks[LANDMARK[n]];
     if (!TORSO.every((n) => finite(Lm(n)))) return null;
-    const torso2d = dist2(nearPoint(Lm("left_shoulder"), Lm("right_shoulder")), nearPoint(Lm("left_hip"), Lm("right_hip")), k);
-    if (!(torso2d > EPS)) return null;
-    const s = 1 / torso2d;
+    const shoulderNow = dist2(Lm("left_shoulder"), Lm("right_shoulder"), k);
+    const hipNow = dist2(Lm("left_hip"), Lm("right_hip"), k);
+    const scales = [];
+    if (cal.body.shoulderWidth > 0 && shoulderNow > EPS) scales.push(cal.body.shoulderWidth / shoulderNow);
+    if (cal.body.hipWidth > 0 && hipNow > EPS) scales.push(cal.body.hipWidth / hipNow);
+    let s;
+    if (scales.length) s = scales.reduce((a, b) => a + b, 0) / scales.length;
+    else {
+      const torso2d = dist2(nearPoint(Lm("left_shoulder"), Lm("right_shoulder")), nearPoint(Lm("left_hip"), Lm("right_hip")), k);
+      if (!(torso2d > EPS)) return null;
+      s = 1 / torso2d;
+    }
     const out = landmarks.map((p) => (finite(p) ? { x: p.x * k * s, y: p.y * s, z: 0 } : Object.assign({}, p)));
     const P = (n) => out[LANDMARK[n]];
     const set = (n, q) => { out[LANDMARK[n]] = Object.assign({}, out[LANDMARK[n]], q); };
@@ -234,10 +243,17 @@ export function createZCorrector(options) {
     set("left_shoulder", sub(shoulderMid, halfShoulder));
     const frame = bodyFrame(out, cal && cal.chirality);
     const front = frame ? frame.forward : null;
+    const measureSrc = world && world.length > LANDMARK.right_foot_index ? world : landmarks;
+    const measureAspect = measureSrc === world ? 1 : k;
+    let wScale = 0;
+    if (measureSrc === world && TORSO.every((n) => finite(world[LANDMARK[n]]))) {
+      const tw = dist3(nearPoint(world[LANDMARK.left_shoulder], world[LANDMARK.right_shoulder]), nearPoint(world[LANDMARK.left_hip], world[LANDMARK.right_hip]));
+      if (tw > EPS) wScale = 1 / tw;
+    }
     const hm = {};
     const fm = {};
-    ARM_CHAIN.forEach((c) => { hm[c.side] = poseHandMeasure(landmarks, c.side, k) * s; });
-    LEG_CHAIN.forEach((c) => { fm[c.side] = footMeasure(landmarks, c.side, k) * s; });
+    ARM_CHAIN.forEach((c) => { hm[c.side] = wScale ? poseHandMeasure(measureSrc, c.side, measureAspect) * wScale : poseHandMeasure(landmarks, c.side, k) * s; });
+    LEG_CHAIN.forEach((c) => { fm[c.side] = wScale ? footMeasure(measureSrc, c.side, measureAspect) * wScale : footMeasure(landmarks, c.side, k) * s; });
     const bones = [];
     ARM_CHAIN.forEach((c) => {
       bones.push({ name: c.upper, a: c.shoulder, b: c.elbow, side: c.side, cueSize: sizeCue(hm[c.side], cal.handSize && cal.handSize[c.side]) });
