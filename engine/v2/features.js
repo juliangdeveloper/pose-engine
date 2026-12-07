@@ -1,6 +1,6 @@
 import { LANDMARK, scalePointsAround } from "./landmarks.js";
 
-export const FEATURES_VERSION = 4;
+export const FEATURES_VERSION = 5;
 export const SEGMENT = Object.freeze({
   LEFT_UPPER_ARM: "leftUpperArm",
   LEFT_FOREARM: "leftForearm",
@@ -151,7 +151,12 @@ function vec(a) {
 }
 
 export function isStaleFeatures(f) {
-  return !f || typeof f.v !== "number" || f.v < FEATURES_VERSION;
+  if (!f || typeof f.v !== "number" || f.v < FEATURES_VERSION) return true;
+  if (f.seg && !isHandFeature(f)) {
+    if (!vec(f.gravity)) return true;
+    if (!frameAxes(f.frm)) return true;
+  }
+  return false;
 }
 
 export function upgradeFeatures(f) {
@@ -162,6 +167,62 @@ function gravityVector(g) {
   if (Array.isArray(g) && g.length === 3 && g.every(isFinite)) return unit({ x: g[0], y: g[1], z: g[2] });
   if (g && isFinite(g.x) && isFinite(g.y) && isFinite(g.z)) return unit({ x: g.x, y: g.y, z: g.z });
   return null;
+}
+
+function frameAxes(frm) {
+  if (!Array.isArray(frm) || frm.length !== 3) return null;
+  if (!frm.every((a) => Array.isArray(a) && a.length === 3 && a.every(isFinite))) return null;
+  return frm.map((a) => unit({ x: a[0], y: a[1], z: a[2] }));
+}
+
+function alignRotation(from, to) {
+  if (!from || !to) return null;
+  const axis = cross(from, to);
+  const s = Math.hypot(axis.x, axis.y, axis.z);
+  const c = Math.max(-1, Math.min(1, dot(from, to)));
+  if (s < EPS) return c > 0 ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : null;
+  const ax = scale(axis, 1 / s);
+  const av = [ax.x, ax.y, ax.z];
+  const k = [[0, -ax.z, ax.y], [ax.z, 0, -ax.x], [-ax.y, ax.x, 0]];
+  const r = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    r[i][j] = (i === j ? 1 : 0) + s * k[i][j] + (1 - c) * (av[i] * av[j] - (i === j ? 1 : 0));
+  }
+  return r;
+}
+
+function applyRotation(r, v) {
+  return [r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2], r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2], r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2]];
+}
+
+function toCamera(axes, v) {
+  return [
+    axes[0].x * v[0] + axes[1].x * v[1] + axes[2].x * v[2],
+    axes[0].y * v[0] + axes[1].y * v[1] + axes[2].y * v[2],
+    axes[0].z * v[0] + axes[1].z * v[1] + axes[2].z * v[2],
+  ];
+}
+
+function toLocalAxes(axes, v) {
+  return [dot({ x: v[0], y: v[1], z: v[2] }, axes[0]), dot({ x: v[0], y: v[1], z: v[2] }, axes[1]), dot({ x: v[0], y: v[1], z: v[2] }, axes[2])];
+}
+
+export function rotateSavedToCurrent(saved, current) {
+  if (!saved || !saved.seg || !current) return saved;
+  const gSaved = gravityVector(saved.gravity);
+  const gCurrent = gravityVector(current.gravity);
+  const fSaved = frameAxes(saved.frm);
+  const fCurrent = frameAxes(current.frm);
+  if (!gSaved || !gCurrent || !fSaved || !fCurrent) return saved;
+  const r = alignRotation(gSaved, gCurrent);
+  if (!r) return saved;
+  const seg = {};
+  Object.keys(saved.seg).forEach((name) => {
+    const v = saved.seg[name];
+    if (name === SEGMENT.GRAVITY || !Array.isArray(v) || v.length !== 3) { seg[name] = v; return; }
+    seg[name] = toLocalAxes(fCurrent, applyRotation(r, toCamera(fSaved, v)));
+  });
+  return { seg, vis: saved.vis, alt: saved.alt, gravity: saved.gravity, frm: saved.frm };
 }
 
 export function bodyFrame(points, chirality, gravityDown) {
@@ -270,7 +331,9 @@ export function poseFeatures(landmarks, world, options) {
       tseg[name] = local(tFrame, d);
     });
   }
-  return { v: FEATURES_VERSION, seg, vis: visOut, pts: preview(landmarks, !!(options && options.mirrored)), tseg };
+  const gravityNow = gravityVector(options && options.gravity);
+  const frmNow = [[frame.right.x, frame.right.y, frame.right.z], [frame.up.x, frame.up.y, frame.up.z], [frame.forward.x, frame.forward.y, frame.forward.z]];
+  return { v: FEATURES_VERSION, seg, vis: visOut, pts: preview(landmarks, !!(options && options.mirrored)), tseg, gravity: gravityNow ? [round(gravityNow.x), round(gravityNow.y), round(gravityNow.z)] : null, frm: frmNow.map((a) => a.map(round)) };
 }
 
 function handPreview(landmarks, mirrored) {
@@ -349,7 +412,29 @@ export function averageFeatures(list) {
     seg[name] = [round(u.x), round(u.y), round(u.z)];
     visOut[name] = round(sv / n);
   });
-  return { v: FEATURES_VERSION, seg, vis: visOut, pts: items[items.length - 1].pts || [] };
+  const gMean = { x: 0, y: 0, z: 0 };
+  let gN = 0;
+  items.forEach((f) => {
+    const g = gravityVector(f.gravity);
+    if (g) { gMean.x += g.x; gMean.y += g.y; gMean.z += g.z; gN++; }
+  });
+  const gAvg = gN ? unit(gMean) : null;
+  let frmAvg = null;
+  const axesMean = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }];
+  let fN = 0;
+  items.forEach((f) => {
+    const axes = frameAxes(f.frm);
+    if (axes) { for (let i = 0; i < 3; i++) { axesMean[i].x += axes[i].x; axesMean[i].y += axes[i].y; axesMean[i].z += axes[i].z; } fN++; }
+  });
+  if (fN) {
+    const upA = unit(axesMean[1]);
+    const rightA = upA ? unit(sub(axesMean[0], scale(upA, dot(axesMean[0], upA)))) : null;
+    if (upA && rightA) {
+      const fwdA = cross(upA, rightA);
+      frmAvg = [[rightA.x, rightA.y, rightA.z], [upA.x, upA.y, upA.z], [fwdA.x, fwdA.y, fwdA.z]].map((a) => a.map(round));
+    }
+  }
+  return { v: FEATURES_VERSION, seg, vis: visOut, pts: items[items.length - 1].pts || [], gravity: gAvg ? [round(gAvg.x), round(gAvg.y), round(gAvg.z)] : null, frm: frmAvg };
 }
 
 function usableSegment(f, name, minVis) {
@@ -409,9 +494,10 @@ function compareTerms(current, target, tol) {
 export function compareFeatures(current, target, tolerance) {
   const tol = Object.assign({}, MATCH_TOLERANCE, tolerance);
   if (!current || !target || !target.seg) return null;
-  const direct = compareTerms(current, target, tol);
+  const aligned = rotateSavedToCurrent(target, current);
+  const direct = compareTerms(current, aligned, tol);
   if (!target.alt) return direct;
-  const mirrored = compareTerms(current, mirrorTarget(target), tol);
+  const mirrored = compareTerms(current, mirrorTarget(aligned), tol);
   if (!direct) return mirrored;
   if (!mirrored) return direct;
   return direct.proximity >= mirrored.proximity ? direct : mirrored;
@@ -429,7 +515,8 @@ export function reconstructPose(pose, world, landmarks, cal, gravity, aspect) {
   if (!pose || !pose.seg || !world || !cal || !cal.len || !cal.body) return null;
   const frame = bodyFrame(world, cal.chirality, gravity);
   if (!frame) return null;
-  const seg = pose.seg;
+  const currentForRotation = { gravity, frm: [[frame.right.x, frame.right.y, frame.right.z], [frame.up.x, frame.up.y, frame.up.z], [frame.forward.x, frame.forward.y, frame.forward.z]] };
+  const seg = rotateSavedToCurrent(pose, currentForRotation).seg;
   const vecOf = (name) => {
     const d = seg[name];
     return Array.isArray(d) && d.length === 3 && d.every(isFinite) ? { x: d[0], y: d[1], z: d[2] } : null;

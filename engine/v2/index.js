@@ -1,6 +1,6 @@
 import { LANDMARK, LANDMARK_COUNT, CONNECTIONS } from "./landmarks.js";
 import { createLandmarkSmoother, createOneEuroFilter, createVisibilityHold, SMOOTHING_DEFAULTS, HOLD_DEFAULTS } from "./smoothing.js";
-import { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION } from "./features.js";
+import { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, rotateSavedToCurrent, SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION } from "./features.js";
 import { gradeFor, GRADE, GRADE_LABEL, GRADE_EXCELENTE_MIN, GRADE_BIEN_MIN } from "./grading.js";
 import { createPoseMatcher, MATCH_DEFAULTS } from "./matcher.js";
 import { createMovementTracker, normalizeSequence, MIN_SEQUENCE } from "./movements.js";
@@ -16,7 +16,7 @@ import { OVERLAY_DEFAULTS, DETAIL_JOINTS, angleAt, jointAngles, targetJointAngle
 import { createBackgroundRemover, createSegmenter, maskToUint8, maskStats, silhouetteColliders, drawSilhouette, BG_MODE, BG_DEFAULTS, SEGMENTER_MODEL } from "./background.js";
 import { createGravitySensor, gravityFromAcceleration, gravityFromOrientation } from "./gravity.js";
 
-export const ENGINE_VERSION = "0.15.2";
+export const ENGINE_VERSION = "0.16.0";
 export const SOURCE = Object.freeze({ CAMERA: "camera", VIDEO: "video" });
 export const STATUS = Object.freeze({ LOADING_MODEL: "loading-model", OPENING_CAMERA: "opening-camera", RUNNING: "running", STOPPED: "stopped" });
 export const ENGINE_ERROR = Object.freeze(Object.assign({ MODEL_FAILED: "model-failed", DETECT_FAILED: "detect-failed", NO_VIDEO: "no-video" }, CAMERA_ERROR));
@@ -29,7 +29,7 @@ export { LANDMARK, LANDMARK_COUNT, CONNECTIONS, SMOOTHING_DEFAULTS, HOLD_DEFAULT
 export { SEGMENT, SEGMENT_NAMES, HAND_PREVIEW_COUNT, HAND_BONES, MATCH_TOLERANCE, MATCH_DEFAULTS, TPOSE_MAX_DEG, PREVIEW_JOINTS, FEATURES_VERSION, MIN_SEQUENCE };
 export { GRADE, GRADE_LABEL, GRADE_EXCELENTE_MIN, GRADE_BIEN_MIN, CAPTURE_STATE, CAPTURE_RESULT, CAPTURE_KIND, CAPTURE_DEFAULTS };
 export { CALIBRATION_STATE, CALIBRATION_RESULT, CALIBRATION_DEFAULTS, CALIBRATION_VERSION, BODY_PART, HAND_MISSING, HAND_CALIBRATION_DEFAULTS };
-export { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, gradeFor, normalizeSequence };
+export { poseFeatures, handFeatures, averageFeatures, compareFeatures, upgradeFeatures, isStaleFeatures, reconstructPose, isTPose, isHandFeature, bodyFrame, rotateSavedToCurrent, gradeFor, normalizeSequence };
 export { createCalibrationFlow, createHandCalibrationFlow, computeCalibration, computeHandCalibration, validCalibration, validHandCalibration, missingParts, videoFallbackCalibration };
 export { createZCorrector };
 export { createPoseMatcher, createMovementTracker, createCaptureFlow, createMediaPipeDetector, createOneEuroFilter, createLandmarkSmoother, createVisibilityHold, createDepthEstimator, createMotionTracker };
@@ -154,8 +154,14 @@ export function createPoseEngine(options) {
   }
 
   function effectiveGravity() {
-    const live = gravitySensor.down();
-    if (live) return live;
+    if (calibrator.active()) {
+      const live = gravitySensor.down();
+      if (live) return live;
+    }
+    if (gravitySensor.mode() === "static") {
+      const fixed = gravitySensor.down();
+      if (fixed) return fixed;
+    }
     return calibration && Array.isArray(calibration.down) && calibration.down.length === 3 ? calibration.down : null;
   }
 
@@ -339,7 +345,7 @@ export function createPoseEngine(options) {
         }
       }
     }
-    const cal = calibrator.update(features, landmarks, world, t, { aspect });
+    const cal = calibrator.update(features, landmarks, world, t, { aspect, gravity: calibrator.active() ? gravitySensor.down() : null });
     if (cal.result) {
       calibration = cal.result.calibration;
       videoCalDone = true;
@@ -627,7 +633,7 @@ export function createPoseEngine(options) {
       running, source, delegate, facingMode: facing, fps, zoom, lens, capabilities, deviceId: videoDeviceId(stream),
       poses: poses.length, movements: tracker.snapshot(), active: bodyMatcher.active() || handMatcher.active(), bodyActive: bodyMatcher.active(), handActive: handMatcher.active(), capturing: capture.active(),
       calibrating: calibrator.active(), calibration, hands: getHands(), handCalibrating: handCalibrator.active(), handCalibrated: !!handCalibration,
-      gravity: effectiveGravity(), gravitySource: gravitySensor.source() || (calibration && calibration.down ? "calibration" : null), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
+      gravity: effectiveGravity(), gravitySource: calibrator.active() && gravitySensor.down() ? (gravitySensor.source() || "live") : (gravitySensor.mode() === "static" ? "static" : (calibration && calibration.down ? "calibration" : (gravitySensor.source() || null))), silhouette: !!lastSilhouette, backgroundMode: background.modeValue, backgroundReady: background.ready(),
     };
   }
 

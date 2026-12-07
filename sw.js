@@ -1,6 +1,6 @@
 const PREFIX = "pose-engine-";
-const CACHE = PREFIX + "v0.15.2";
-const RUNTIME = PREFIX + "runtime-v0.15.2";
+const CACHE = PREFIX + "v0.16.0";
+const RUNTIME = PREFIX + "runtime-v0.16.0";
 const RUNTIME_HOSTS = ["cdn.jsdelivr.net", "storage.googleapis.com"];
 const ASSETS = [
   "./",

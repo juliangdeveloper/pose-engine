@@ -2,7 +2,7 @@ import { LANDMARK } from "./landmarks.js";
 import { bodyFrame, isTPose, LIMB_SEGMENTS, MATCH_TOLERANCE } from "./features.js";
 import { poseHandMeasure, footMeasure, computeHandCalibration, validHandCalibration, fingerExtension, HAND_CALIBRATION_DEFAULTS } from "./zcorrect.js";
 
-export const CALIBRATION_VERSION = 3;
+export const CALIBRATION_VERSION = 4;
 export const CALIBRATION_STATE = Object.freeze({ IDLE: "idle", WAITING: "waiting", HOLDING: "holding" });
 export const CALIBRATION_RESULT = Object.freeze({ CALIBRATED: "calibrated" });
 export const CALIBRATION_DEFAULTS = Object.freeze({ holdMs: 1500, maxMotion: 0.11, minNoseDepth: 0.02, anchorMs: 300 });
@@ -161,9 +161,19 @@ export function computeCalibration(samples, options) {
     if (isFinite(h)) handSize[side] = round(h);
     if (isFinite(f)) footSize[side] = round(f);
   });
+  let gx = 0, gy = 0, gz = 0, gN = 0;
+  frames.forEach((s) => {
+    const gv = s.gravity;
+    if (Array.isArray(gv) && gv.length === 3 && gv.every(isFinite)) {
+      const n = Math.hypot(gv[0], gv[1], gv[2]);
+      if (n > EPS) { gx += gv[0] / n; gy += gv[1] / n; gz += gv[2] / n; gN++; }
+    }
+  });
+  const gn = Math.hypot(gx, gy, gz);
+  const sensorDown = gN && gn > EPS ? [round(gx / gn), round(gy / gn), round(gz / gn)] : null;
   return {
     v: CALIBRATION_VERSION,
-    down: [round(dx / dn), round(dy / dn), round(dz / dn)],
+    down: sensorDown || [round(dx / dn), round(dy / dn), round(dz / dn)],
     chirality: noseDepth < -o.minNoseDepth ? -1 : 1,
     len,
     vis,
@@ -254,7 +264,7 @@ export function createCalibrationFlow(options) {
       if (!tpose || (!settling && moved(world))) { state = CALIBRATION_STATE.WAITING; samples = []; anchor = null; anchorSamples = []; }
     }
     if (state === CALIBRATION_STATE.HOLDING) {
-      samples.push({ landmarks, world });
+      samples.push({ landmarks, world, gravity: (frameOptions && frameOptions.gravity) || null });
       if (t - heldSince <= o.anchorMs || !anchorSamples.length) {
         anchorSamples.push(mid(world, SHOULDERS));
         setAnchor();

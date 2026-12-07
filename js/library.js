@@ -1,4 +1,4 @@
-import { SEGMENT_NAMES, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, FEATURES_VERSION, normalizeSequence, upgradeFeatures } from "../engine/v2/index.js?v=0.15.2";
+import { SEGMENT_NAMES, PREVIEW_JOINTS, HAND_PREVIEW_COUNT, FEATURES_VERSION, normalizeSequence, upgradeFeatures } from "../engine/v2/index.js?v=0.16.0";
 import { LIBRARY_KEY, EXPORT_FORMAT, APP_ID, NAME_MAX, DESCRIPTION_MAX, SEEDED_KEY } from "./config.js";
 import { DEFAULTS_SEED_KEY, DEFAULTS_SEED, DEFAULT_POSES, DEFAULT_MOVEMENTS } from "./defaults.js";
 
@@ -44,6 +44,8 @@ function cleanPose(raw) {
   };
   if (isHand) out.kind = "hand";
   if (p.alt === true) out.alt = true;
+  if (finiteList(p.gravity, VECTOR_LEN)) out.gravity = p.gravity.slice();
+  if (Array.isArray(p.frm) && p.frm.length === 3 && p.frm.every((a) => finiteList(a, VECTOR_LEN))) out.frm = p.frm.map((a) => a.slice());
   return out;
 }
 

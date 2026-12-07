@@ -431,14 +431,14 @@ button { font: inherit; color: inherit; }
 .pose-tag[data-state="detected"] { color: var(--text); border-color: var(--warn); }
 .pose-tag[data-state="near"] { color: var(--text); border-color: var(--info); }
 .pose-block[data-active="detected"] { border-color: var(--warn); }
-.pose-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.pose-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .pose-name { min-width: 0; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.pose-name:not([data-state="on"]) { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.pose-name:not([data-state="on"]) { white-space: normal; overflow: visible; text-overflow: clip; }
 .pose-name[data-state="on"] { color: var(--text); }
 .pose-line-hand { min-height: 0; }
 .pose-line-hand[hidden] { display: none; }
 .pose-name.flash { animation: name-in 0.45s ease-out; }
-.pose-pct { flex: 0 0 auto; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+.pose-pct { flex: 0 0 auto; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 @keyframes name-in {
   0% { transform: translateY(4px); opacity: 0.3; }
@@ -604,6 +604,8 @@ button { font: inherit; color: inherit; }
 .move-model-canvas { display: block; width: 100%; height: min(14dvh, 200px); border-radius: 14px; background: var(--panel-2); }
 
 @media (max-height: 820px) {
+  .pose-block { padding: 4px 8px; gap: 2px; }
+  .pose-pct { line-height: 1.1; }
   .lib { height: min(96dvh, 620px); }
   .sheet { max-height: 96dvh; }
   .lib-main { gap: 5px; padding: 2px 12px 10px; }
@@ -623,7 +625,7 @@ button { font: inherit; color: inherit; }
 @media (min-width: 700px) and (min-height: 700px) {
   .panel { padding: 12px calc(16px + var(--right)) calc(12px + var(--bottom)) calc(16px + var(--left)); gap: 12px; }
   .pose-name { font-size: 20px; }
-  .pose-pct { font-size: 18px; }
+  .pose-pct { font-size: 36px; }
   .meter { height: 10px; }
   .seq-step { font-size: 15px; padding: 4px 12px; }
   .hint { font-size: 16px; }
@@ -694,7 +696,7 @@ button { font: inherit; color: inherit; }
   .session-entry { flex-wrap: wrap; row-gap: 4px; }
   .session-name { flex: 1 0 100%; order: 5; }
   .session-grade { margin-left: auto; }
-  .stage-msg { padding: 10px 14px 72px; gap: 6px; }
+  .stage-msg { padding: 8px 14px 52px; gap: 6px; }
   .stage-msg p { font-size: 13px; max-width: 28ch; }
   .stage-hint { font-size: 12px; }
 }
@@ -724,7 +726,7 @@ button { font: inherit; color: inherit; }
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(15, 17, 21, 0.72);
-  font-size: 12px;
+  font-size: 24px;
   font-weight: 600;
   white-space: nowrap;
 }

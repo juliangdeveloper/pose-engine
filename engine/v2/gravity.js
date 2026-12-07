@@ -24,7 +24,8 @@ function rotateScreen(v, angle) {
 
 function imageVector(g, angle, mirrored) {
   const m = typeof mirrored === "function" ? !!mirrored() : !!mirrored;
-  return rotateScreen([m ? -g.x : g.x, -g.y, m ? g.z : -g.z], angle);
+  const v = rotateScreen([g.x, -g.y, -g.z], angle);
+  return m ? [-v[0], v[1], v[2]] : v;
 }
 
 export function gravityFromAcceleration(a, angle, mirrored) {
